@@ -152,7 +152,34 @@ const NAV_CONFIG = [
     type: 'section', key: 'hr', label: 'Employees', icon: UserCog,
     items: [
       { to: '/hr/employee-master',     icon: Layers,  label: 'Employee List',    moduleKey: MODULES.EMPLOYEE_MASTER },
-      { to: '/hr/employee-management', icon: UserCog, label: 'Attendance & Payroll', moduleKey: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/hr/employees',  icon: Users,         label: 'Employee Records',  moduleKey: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/hr/attendance', icon: CalendarClock, label: 'Attendance',        moduleKey: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/hr/salary',     icon: Receipt,       label: 'Salary & Payslips', moduleKey: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/hr/dashboard',  icon: LayoutDashboard, label: 'HR Dashboard',    moduleKey: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/hr/onboarding', icon: UserPlus,      label: 'Onboarding',        moduleKey: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/hr/exit',       icon: LogOut,        label: 'Exit & F&F',        moduleKey: MODULES.EMPLOYEE_MANAGEMENT },
+    ],
+  },
+
+  // ── Leave & Policy ────────────────────────────────────────
+  {
+    type: 'section', key: 'leave', label: 'Leave & Policy', icon: CalendarClock,
+    items: [
+      { to: '/hr/leave',          icon: ClipboardList, label: 'Leave Requests', moduleKey: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/hr/leave-balances', icon: Scale,         label: 'Leave Balances', moduleKey: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/hr/leave-types',    icon: Sliders,       label: 'Leave Types',    moduleKey: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/hr/settings',       icon: Settings,      label: 'HR & Payroll Settings', moduleKey: MODULES.EMPLOYEE_MANAGEMENT },
+    ],
+  },
+
+  // ── My Space (self-service, visible to everyone) ──────────
+  {
+    type: 'section', key: 'myspace', label: 'My Space', icon: UserCircle,
+    items: [
+      { to: '/me/profile',    icon: UserCircle,    label: 'My Profile' },
+      { to: '/me/leave',      icon: CalendarClock, label: 'My Leave' },
+      { to: '/me/attendance', icon: CheckSquare,   label: 'My Attendance' },
+      { to: '/me/payslips',   icon: Receipt,       label: 'My Payslips' },
     ],
   },
 
@@ -170,6 +197,8 @@ const NAV_CONFIG = [
     type: 'section', key: 'tools', label: 'Tools', icon: Calculator,
     items: [
       { to: '/tools/stone-calculation', icon: Calculator, label: 'Stone Calculator', moduleKey: MODULES.STONE_CALC },
+      { to: '/tools/purchase-ledger',   icon: BookOpen,   label: 'Purchase Ledger',  moduleKey: MODULES.STONE_CALC },
+      { to: '/tools/employee-documents', icon: FileText,  label: 'Employee Document Vault', moduleKey: MODULES.EMPLOYEE_MANAGEMENT },
     ],
   },
 

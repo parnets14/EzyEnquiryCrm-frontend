@@ -19,6 +19,10 @@ const EMPTY_FORM = {
   name: '', mobile: '', email: '', join_date: '',
   department: '', designation: '',
   salary: '', emp_code: '', branch: '', pan: '', address: '',
+  gender: '', dob: '', blood_group: '', uan: '', esic_no: '',
+  emergency_name: '', emergency_phone: '', emergency_relation: '',
+  bank_name: '', account_no: '', ifsc: '',
+  probation_months: '', notice_days: '',
 }
 
 const PAGE_SIZE = 10
@@ -84,7 +88,18 @@ const attBadgeClass = (st) => {
 }
 
 // ─────────────────────────────────────────────────────────────
+// Each section has its own page/route:
+//   section="list"       → /hr/employees    (employee records)
+//   section="attendance" → /hr/attendance
+//   section="salary"     → /hr/salary       (salary & payslips)
+const SECTION_META = {
+  list:       { title: 'Employee Records',  desc: 'Add, edit and manage employee details' },
+  attendance: { title: 'Attendance',        desc: 'Mark and review daily attendance' },
+  salary:     { title: 'Salary & Payslips', desc: 'Process monthly salary and download payslips' },
+}
+
 export default function EmployeeManagement({
+  section = 'list',
   branches = [], employees = [],
   addEmployee, updateEmployee, deleteEmployee, loadingData,
 }) {
@@ -133,8 +148,9 @@ export default function EmployeeManagement({
       .map(dg => dg.name)
   }
 
-  // ── Tab & global ──────────────────────────────────────────
-  const [tab,        setTab]        = useState('list')
+  // ── Section (set by the route) & global ───────────────────
+  const tab = SECTION_META[section] ? section : 'list'
+  const sectionMeta = SECTION_META[tab]
   const [page,       setPage]       = useState(1)
   const [successMsg, setSuccessMsg] = useState('')
   const toast = (msg) => { setSuccessMsg(msg); setTimeout(() => setSuccessMsg(''), 3500) }
@@ -173,6 +189,8 @@ export default function EmployeeManagement({
   const [salProcessing, setSalProcessing] = useState(false)
   const [showPayModal,  setShowPayModal]  = useState(false)
   const [showSalDetail, setShowSalDetail] = useState(null)  // salary record for detail view
+  const [salAdj, setSalAdj] = useState(null)                  // manual inputs { bonus, tds, other } being edited
+  const [salAdjBusy, setSalAdjBusy] = useState(false)
   const [payForm,       setPayForm]       = useState({ payment_mode:'Bank Transfer', payment_date:'', payment_reference:'' })
   const [payingId,      setPayingId]      = useState(null)
 
@@ -345,6 +363,19 @@ export default function EmployeeManagement({
       branch:      emp.branch      || '',
       pan:         emp.pan         || '',
       address:     emp.address     || '',
+      gender:      emp.gender      || '',
+      dob:         emp.dob ? new Date(emp.dob).toISOString().split('T')[0] : '',
+      blood_group: emp.blood_group || '',
+      uan:         emp.uan         || '',
+      esic_no:     emp.esic_no     || '',
+      emergency_name:     emp.emergency_contact?.name     || '',
+      emergency_phone:    emp.emergency_contact?.phone    || '',
+      emergency_relation: emp.emergency_contact?.relation || '',
+      bank_name:   emp.bank?.bank_name  || '',
+      account_no:  emp.bank?.account_no || '',
+      ifsc:        emp.bank?.ifsc       || '',
+      probation_months: emp.probation_months ?? '',
+      notice_days:      emp.notice_days ?? '',
     })
     setErrors({})
     setShowModal(true)
@@ -360,6 +391,11 @@ export default function EmployeeManagement({
       designation: form.designation, salary: parseFloat(form.salary),
       emp_code: form.emp_code, branch: form.branch,
       pan: form.pan, address: form.address,
+      gender: form.gender, dob: form.dob || null, blood_group: form.blood_group,
+      uan: form.uan, esic_no: form.esic_no,
+      emergency_contact: { name: form.emergency_name, phone: form.emergency_phone, relation: form.emergency_relation },
+      bank: { bank_name: form.bank_name, account_name: form.name, account_no: form.account_no, ifsc: form.ifsc },
+      probation_months: form.probation_months, notice_days: form.notice_days,
     }
     let result
     if (editEmp) {
@@ -524,62 +560,16 @@ export default function EmployeeManagement({
   const handleProcessSalaries = async () => {
     setSalProcessing(true)
     const [year, month] = salMonth.split('-')
-
-    // Pull the whole month's attendance rollup once (server-computed), then map
-    // by employee. Single source of truth — no per-employee re-derivation.
-    let attByEmpId = {}
     try {
-      const res    = await hrApi.getMonthlyAttendance({ month, year })
-      const data   = res?.report ? res : (res?.data || res)
-      const report = Array.isArray(data?.report) ? data.report : []
-      report.forEach(r => { attByEmpId[String(r.employee_id)] = r })
-    } catch { /* fall back to zeros below */ }
-
-    let count = 0
-    for (const emp of activeEmps) {
-      const empId   = String(emp._id || emp.id)
-      const gross   = emp.salary || 0
-      if (!gross) continue
-      const r = attByEmpId[empId] || {}
-      const attData = {
-        present: (r.present || 0) + (r.late || 0),
-        absent:  r.absent   || 0,
-        halfDay: r.half_day || 0,
-        onLeave: r.on_leave || 0,
-      }
-      const workingDays = 26
-      const bd = calcSalaryBreakdown(gross, attData.present, workingDays, attData.absent)
-      try {
-        await hrApi.createSalary({
-          employee_id:      empId,
-          month:            parseInt(month),
-          year:             parseInt(year),
-          basic_salary:     bd.basic,
-          hra:              bd.hra,
-          travel_allow:     bd.travel,
-          special_allow:    bd.special,
-          bonus:            0,
-          gross_salary:     bd.gross,
-          pf_deduction:     bd.pf_deduction,
-          pt_deduction:     bd.pt_deduction,
-          absent_deduction: bd.absent_deduction,
-          other_deductions: 0,
-          total_deductions: bd.total_deductions,
-          net_salary:       bd.net_salary,
-          working_days:     workingDays,
-          present_days:     attData.present,
-          absent_days:      attData.absent,
-          leave_days:       attData.onLeave,
-          half_days:        attData.halfDay,
-        })
-        count++
-      } catch { /* non-fatal */ }
+      // Payroll is calculated on the server (attendance, leave, PF/ESI/PT, LOP).
+      const res = await hrApi.generateSalaries({ month: parseInt(month), year: parseInt(year) })
+      await loadSalary(salMonth)
+      toast(res?.message || `? Salaries processed � ${MONTH_NAMES[parseInt(month)-1]} ${year}`)
+    } catch (err) {
+      toast(err?.response?.data?.message || 'Error processing salaries')
     }
-    await loadSalary(salMonth)
     setSalProcessing(false)
-    toast(`✓ Salaries processed for ${count} employee(s) — ${MONTH_NAMES[parseInt(month)-1]} ${year}`)
   }
-
   const openPayModal = (salRec) => {
     setPayingId(salRec._id || salRec.id)
     setPayForm({
@@ -600,6 +590,26 @@ export default function EmployeeManagement({
     } catch { toast('Error marking salary paid') }
   }
 
+  const handleAdjustSalary = async () => {
+    if (!showSalDetail || !salAdj) return
+    setSalAdjBusy(true)
+    try {
+      const res = await hrApi.adjustSalary(showSalDetail._id, {
+        bonus: Number(salAdj.bonus) || 0,
+        tds_deduction: Number(salAdj.tds) || 0,
+        other_deductions: Number(salAdj.other) || 0,
+      })
+      const updated = res?.data?.record || res?.data || res
+      await loadSalary(salMonth)
+      setShowSalDetail(prev => ({ ...prev, ...updated, employee_id: prev.employee_id }))
+      setSalAdj(null)
+      toast('✓ Net pay recalculated')
+    } catch (err) {
+      toast(err?.response?.data?.message || 'Error adjusting salary')
+    }
+    setSalAdjBusy(false)
+  }
+
   const generatePayslipPDF = (emp, salRec) => {
     const [year, month] = salMonth.split('-')
     const monthName = `${MONTH_NAMES[parseInt(month)-1]} ${year}`
@@ -607,7 +617,10 @@ export default function EmployeeManagement({
       ? {
           gross: salRec.gross_salary, basic: salRec.basic_salary,
           hra: salRec.hra, travel: salRec.travel_allow, special: salRec.special_allow,
+          bonus: salRec.bonus || 0,
           pf_deduction: salRec.pf_deduction, pt_deduction: salRec.pt_deduction,
+          esi_deduction: salRec.esi_deduction || 0, tds_deduction: salRec.tds_deduction || 0,
+          other_deductions: salRec.other_deductions || 0,
           absent_deduction: salRec.absent_deduction, total_deductions: salRec.total_deductions,
           net_salary: salRec.net_salary,
         }
@@ -662,9 +675,11 @@ export default function EmployeeManagement({
       theme: 'grid',
       headStyles: { fillColor: [243, 244, 246], textColor: 33, fontStyle: 'bold' },
       styles: { fontSize: 9, cellPadding: 1.8 },
-      head: [['Working Days', 'Present', 'Absent', 'Leave', 'Half Day']],
+      head: [['Working Days', 'Paid Days', 'LOP Days', 'Present', 'Absent', 'Leave', 'Half Day']],
       body: [[
         String(salRec?.working_days ?? 26),
+        String(salRec?.paid_days    ?? '-'),
+        String(salRec?.lop_days     ?? '-'),
         String(salRec?.present_days ?? '-'),
         String(salRec?.absent_days  ?? '-'),
         String(salRec?.leave_days   ?? '-'),
@@ -687,8 +702,9 @@ export default function EmployeeManagement({
       body: [
         ['Basic', money(bd.basic)],
         ['HRA', money(bd.hra)],
-        ['Travel Allow.', money(bd.travel)],
+        ['Conveyance', money(bd.travel)],
         ['Special Allow.', money(bd.special)],
+        ...(bd.bonus ? [['Bonus', money(bd.bonus)]] : []),
         ['Gross Salary', money(bd.gross)],
       ],
     })
@@ -705,9 +721,12 @@ export default function EmployeeManagement({
       columnStyles: { 1: { halign: 'right' } },
       head: [['Component', 'Amount']],
       body: [
-        ['PF', money(bd.pf_deduction)],
+        ['Provident Fund', money(bd.pf_deduction)],
+        ['ESI', money(bd.esi_deduction)],
         ['Professional Tax', money(bd.pt_deduction)],
-        ['Absent Deduction', money(bd.absent_deduction)],
+        ['TDS', money(bd.tds_deduction)],
+        ['Loss of Pay', money(bd.absent_deduction)],
+        ...(bd.other_deductions ? [['Other', money(bd.other_deductions)]] : []),
         ['Total Deductions', money(bd.total_deductions)],
       ],
     })
@@ -757,7 +776,14 @@ export default function EmployeeManagement({
     <>
       <div className="breadcrumb">
         <span>HR &amp; Admin</span><span className="breadcrumb-sep">›</span>
-        <span className="breadcrumb-active">Employee Management</span>
+        <span className="breadcrumb-active">{sectionMeta.title}</span>
+      </div>
+
+      <div className="page-header">
+        <div className="page-header-left">
+          <div className="page-title">{sectionMeta.title}</div>
+          <div className="page-desc">{sectionMeta.desc}</div>
+        </div>
       </div>
 
       {successMsg && (
@@ -831,14 +857,7 @@ export default function EmployeeManagement({
         </div>
       )}
 
-      {/* Tabs */}
-      <div className="tabs">
-        {[['list','Employee List'],['attendance','Attendance'],['salary','Salary & Payslips']].map(([key,label]) => (
-          <button key={key} className={`tab-btn${tab===key?' active':''}`} onClick={() => setTab(key)}>{label}</button>
-        ))}
-      </div>
-
-      {/* ══════════════════ TAB: Employee List ══════════════════ */}
+      {/* ══════════════════ SECTION: Employee Records ══════════════════ */}
       {tab === 'list' && (
         <div className="card">
           <div className="card-header">
@@ -1166,6 +1185,8 @@ export default function EmployeeManagement({
                       <th style={{ textAlign:'right' }}>Gross</th>
                       <th style={{ textAlign:'right' }}>PF (−)</th>
                       <th style={{ textAlign:'right' }}>PT (−)</th>
+                      <th style={{ textAlign:'right' }}>ESI (−)</th>
+                      <th style={{ textAlign:'right' }}>TDS (−)</th>
                       <th style={{ textAlign:'right' }}>Absent (−)</th>
                       <th style={{ textAlign:'right' }}>Net</th>
                       <th style={{ textAlign:'center' }}>Status</th>
@@ -1177,8 +1198,8 @@ export default function EmployeeManagement({
                       const id  = String(emp._id || emp.id)
                       const rec = salRecordByEmp[id]
                       const bd  = rec
-                        ? { gross: rec.gross_salary, pf: rec.pf_deduction, pt: rec.pt_deduction, absDed: rec.absent_deduction, net: rec.net_salary }
-                        : (() => { const b = calcSalaryBreakdown(emp.salary||0); return { gross: b.gross, pf: b.pf_deduction, pt: b.pt_deduction, absDed: 0, net: b.net_salary } })()
+                        ? { gross: rec.gross_salary, pf: rec.pf_deduction, pt: rec.pt_deduction, esi: rec.esi_deduction, tds: rec.tds_deduction, absDed: rec.absent_deduction, net: rec.net_salary }
+                        : (() => { const b = calcSalaryBreakdown(emp.salary||0); return { gross: b.gross, pf: b.pf_deduction, pt: b.pt_deduction, esi: 0, tds: 0, absDed: 0, net: b.net_salary } })()
 
                       const [y, m] = salMonth.split('-')
                       const monthLabel = `${MONTH_NAMES[parseInt(m)-1].slice(0,3)} ${y}`
@@ -1198,6 +1219,8 @@ export default function EmployeeManagement({
                           <td style={{ textAlign:'right', fontWeight:600 }}>₹{(bd.gross||0).toLocaleString('en-IN')}</td>
                           <td style={{ textAlign:'right', color:'var(--danger)' }}>−₹{(bd.pf||0).toLocaleString('en-IN')}</td>
                           <td style={{ textAlign:'right', color:'var(--danger)' }}>−₹{(bd.pt||0).toLocaleString('en-IN')}</td>
+                          <td style={{ textAlign:'right', color:'var(--danger)' }}>−₹{(bd.esi||0).toLocaleString('en-IN')}</td>
+                          <td style={{ textAlign:'right', color:'var(--danger)' }}>−₹{(bd.tds||0).toLocaleString('en-IN')}</td>
                           <td style={{ textAlign:'right', color:'var(--danger)' }}>−₹{(bd.absDed||0).toLocaleString('en-IN')}</td>
                           <td style={{ textAlign:'right', fontWeight:700, color:'var(--success)', fontSize:14 }}>
                             ₹{(bd.net||0).toLocaleString('en-IN')}
@@ -1211,7 +1234,7 @@ export default function EmployeeManagement({
                             <div className="table-actions" style={{ justifyContent:'center' }}>
                               {rec && (
                                 <button className="btn btn-ghost btn-xs" title="View Details"
-                                  onClick={() => setShowSalDetail(rec)}>
+                                  onClick={() => { setSalAdj(null); setShowSalDetail(rec) }}>
                                   <Eye style={{ width:12 }} />
                                 </button>
                               )}
@@ -1230,7 +1253,7 @@ export default function EmployeeManagement({
                       )
                     })}
                     {activeEmps.length === 0 && (
-                      <tr><td colSpan={9} style={{ textAlign:'center', padding:24, color:'var(--text-muted)' }}>
+                      <tr><td colSpan={11} style={{ textAlign:'center', padding:24, color:'var(--text-muted)' }}>
                         No active employees. Add employees first.
                       </td></tr>
                     )}
@@ -1240,7 +1263,7 @@ export default function EmployeeManagement({
                       <tr style={{ background:'var(--primary-light)', fontWeight:700 }}>
                         <td colSpan={2} style={{ color:'var(--primary)' }}>TOTAL ({activeEmps.length} employees)</td>
                         <td style={{ textAlign:'right', color:'var(--primary)' }}>₹{salTotals.gross.toLocaleString('en-IN')}</td>
-                        <td colSpan={2} style={{ textAlign:'right', color:'var(--danger)' }}>−₹{salTotals.ded.toLocaleString('en-IN')}</td>
+                        <td colSpan={4} style={{ textAlign:'right', color:'var(--danger)' }}>−₹{salTotals.ded.toLocaleString('en-IN')}</td>
                         <td/>
                         <td style={{ textAlign:'right', color:'var(--success)', fontSize:14 }}>₹{salTotals.net.toLocaleString('en-IN')}</td>
                         <td colSpan={2}/>
@@ -1361,6 +1384,50 @@ export default function EmployeeManagement({
                 <textarea className="form-control" rows={2} placeholder="Address"
                   value={form.address} onChange={e => setForm(p => ({ ...p, address: e.target.value }))} />
               </div>
+
+              <div style={{ fontWeight:700, fontSize:12.5, margin:'14px 0 8px', color:'var(--primary)' }}>Personal, Statutory &amp; Bank</div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label className="form-label">Gender</label>
+                  <select className="form-control" value={form.gender} onChange={e => setForm(p => ({ ...p, gender: e.target.value }))}>
+                    <option value="">—</option><option>Male</option><option>Female</option><option>Other</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Date of Birth</label>
+                  <input className="form-control" type="date" value={form.dob} onChange={e => setForm(p => ({ ...p, dob: e.target.value }))} />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Blood Group</label>
+                  <input className="form-control" value={form.blood_group} onChange={e => setForm(p => ({ ...p, blood_group: e.target.value }))} />
+                </div>
+              </div>
+              <div className="form-row">
+                {[['emergency_name','Emergency Contact Name'],['emergency_phone','Emergency Phone'],['emergency_relation','Relation']].map(([k,l]) => (
+                  <div className="form-group" key={k}>
+                    <label className="form-label">{l}</label>
+                    <input className="form-control" value={form[k]} onChange={e => setForm(p => ({ ...p, [k]: e.target.value }))} />
+                  </div>
+                ))}
+              </div>
+              <div className="form-row">
+                {[['bank_name','Bank Name'],['account_no','Account No.'],['ifsc','IFSC']].map(([k,l]) => (
+                  <div className="form-group" key={k}>
+                    <label className="form-label">{l}</label>
+                    <input className="form-control" value={form[k]} onChange={e => setForm(p => ({ ...p, [k]: k === 'ifsc' ? e.target.value.toUpperCase() : e.target.value }))} />
+                  </div>
+                ))}
+              </div>
+              <div className="form-row">
+                {[['uan','PF UAN'],['esic_no','ESIC No.'],['probation_months','Probation (months)'],['notice_days','Notice (days)']].map(([k,l]) => (
+                  <div className="form-group" key={k}>
+                    <label className="form-label">{l}</label>
+                    <input className="form-control" type={k.includes('_months') || k.includes('_days') ? 'number' : 'text'} min="0"
+                      placeholder={k.includes('_months') || k.includes('_days') ? 'Company default' : ''}
+                      value={form[k]} onChange={e => setForm(p => ({ ...p, [k]: e.target.value }))} />
+                  </div>
+                ))}
+              </div>
             </div>
             <div className="modal-footer">
               <button className="btn btn-secondary" onClick={() => setShowModal(false)}>Cancel</button>
@@ -1454,6 +1521,8 @@ export default function EmployeeManagement({
                         </tr>
                         {[
                           ['Working Days', r.working_days],
+                          ['Paid Days', r.paid_days],
+                          ['Loss-of-pay Days', r.lop_days],
                           ['Present', r.present_days],
                           ['Absent',  r.absent_days],
                           ['Leave',   r.leave_days],
@@ -1470,7 +1539,7 @@ export default function EmployeeManagement({
                         {[
                           ['Basic',         r.basic_salary],
                           ['HRA',           r.hra],
-                          ['Travel Allow.', r.travel_allow],
+                          ['Conveyance', r.travel_allow],
                           ['Special Allow.',r.special_allow],
                           ['Bonus',         r.bonus],
                         ].map(([l,v]) => (
@@ -1487,9 +1556,11 @@ export default function EmployeeManagement({
                           <td colSpan={2} style={{ padding:'6px 8px', fontWeight:700, color:'var(--danger)' }}>Deductions</td>
                         </tr>
                         {[
-                          ['PF',              r.pf_deduction],
+                          ['Provident Fund',  r.pf_deduction],
+                          ['ESI',             r.esi_deduction],
                           ['Prof. Tax',       r.pt_deduction],
-                          ['Absent Deduction',r.absent_deduction],
+                          ['TDS',             r.tds_deduction],
+                          ['Loss of Pay',     r.absent_deduction],
                           ['Other',           r.other_deductions],
                         ].map(([l,v]) => (
                           <tr key={l}>
@@ -1519,6 +1590,30 @@ export default function EmployeeManagement({
                         ))}
                       </tbody>
                     </table>
+
+                    <div style={{ marginTop:10, padding:'8px 10px', background:'var(--bg-light)', borderRadius:8, fontSize:12, color:'var(--text-muted)' }}>
+                      Employer cost: <b>₹{(r.employer_cost||0).toLocaleString('en-IN')}</b>
+                      {' '}(incl. employer PF ₹{(r.pf_employer||0).toLocaleString('en-IN')} + ESI ₹{(r.esi_employer||0).toLocaleString('en-IN')})
+                    </div>
+
+                    {r.status !== 'Paid' && (
+                      <div style={{ marginTop:12, padding:12, border:'1px dashed var(--border)', borderRadius:8 }}>
+                        <div style={{ fontWeight:700, fontSize:12.5, marginBottom:8 }}>Manual adjustments</div>
+                        <div className="form-row">
+                          {[['bonus','Bonus (₹)', r.bonus], ['tds','TDS (₹)', r.tds_deduction], ['other','Other deductions (₹)', r.other_deductions]].map(([k, label, cur]) => (
+                            <div className="form-group" key={k}>
+                              <label className="form-label">{label}</label>
+                              <input type="number" min="0" className="form-control"
+                                value={salAdj?.[k] ?? cur ?? 0}
+                                onChange={e => setSalAdj(p => ({ bonus: r.bonus || 0, tds: r.tds_deduction || 0, other: r.other_deductions || 0, ...(p || {}), [k]: e.target.value }))} />
+                            </div>
+                          ))}
+                        </div>
+                        <button className="btn btn-secondary btn-xs" disabled={!salAdj || salAdjBusy} onClick={handleAdjustSalary}>
+                          {salAdjBusy ? 'Recalculating…' : 'Recalculate net pay'}
+                        </button>
+                      </div>
+                    )}
                   </>
                 )
               })()}

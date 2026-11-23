@@ -7,6 +7,9 @@ import {
 } from 'lucide-react'
 import api from '../api/index'
 import { useAuth } from '../context/AuthContext'
+import { customerApi } from '../api/crmApi'
+import { productApi } from '../api/productApi'
+import { companyApi } from '../api/companyApi'
 
 // ── API helpers ───────────────────────────────────────────────
 const invoiceApi = {
@@ -382,7 +385,7 @@ function TotalsSummary({ rows, freightCharges, otherCharges, discountAmount, rou
 }
 
 // ── Invoice Form Modal ────────────────────────────────────────
-function InvoiceModal({ editData, products: propProducts, customers, onSave, onClose, saving }) {
+function InvoiceModal({ editData, prefillData, products: propProducts, customers, onSave, onClose, saving }) {
   const { user } = useAuth()
   const isSuperAdmin = user?.role === 'Super Admin'
   const [form,          setForm]          = useState({ ...EMPTY_FORM, items: [emptyRow()] })
@@ -479,6 +482,16 @@ function InvoiceModal({ editData, products: propProducts, customers, onSave, onC
         remarks:          editData.remarks          || '',
         terms:            editData.terms            || EMPTY_FORM.terms,
         paid_amount:      editData.paid_amount      || 0,
+      })
+    } else if (prefillData) {
+      setForm({
+        ...EMPTY_FORM,
+        ...prefillData,
+        items: prefillData.items?.length
+          ? prefillData.items.map(it => ({ ...emptyRow(), ...it, _key: Math.random().toString(36).slice(2) }))
+          : [emptyRow()],
+        invoice_date: prefillData.invoice_date || today(),
+        due_date: prefillData.due_date || plusDays(30),
       })
     } else {
       setForm({ ...EMPTY_FORM, items: [emptyRow()], invoice_date: today(), due_date: plusDays(30) })
@@ -693,6 +706,350 @@ function InvoiceModal({ editData, products: propProducts, customers, onSave, onC
       </div>
     </div>
   )
+}
+
+// Stone invoice editor, prefilled from the selected measurement sheet.
+export function StoneInvoiceModal({ prefillData, onClose }) {
+  const { user } = useAuth()
+  const [supplier, setSupplier] = useState({
+    name: user?.company?.name || user?.company_name || user?.name || 'My Company',
+    gst_number: user?.company?.gst_number || user?.gst_number || user?.gstin || '',
+    address: user?.company?.address || user?.address || '',
+    mobile: user?.company?.mobile || user?.mobile || '',
+    email: user?.company?.email || user?.email || '',
+    logo_url: user?.company?.logo_url || '',
+  })
+  const [saving, setSaving] = useState(false)
+  const [invoiceType, setInvoiceType] = useState('Tax Invoice')
+  const [invoicePrefix, setInvoicePrefix] = useState('')
+  const [invoiceNo, setInvoiceNo] = useState('')
+  const [invoiceDate, setInvoiceDate] = useState(prefillData?.invoice_date || today())
+  const buyerNameRef = useRef(null)
+  const [buyer, setBuyer] = useState({
+    name: prefillData?.customer_name || '',
+    phone: prefillData?.customer_phone || '',
+    email: prefillData?.customer_email || '',
+    gstin: prefillData?.gstin || '',
+    billing_address: prefillData?.billing_address || '',
+    shipping_address: prefillData?.shipping_address || '',
+  })
+  const [buyerId, setBuyerId] = useState('')
+  const [items, setItems] = useState(() => (prefillData?.items || []).map((item, i) => ({
+    ...item, _key: `${Date.now()}-${i}`, tax_type: 'Exclusive', disc: Number(item.disc) || 0,
+  })))
+  const [freight, setFreight] = useState('')
+  const [invoiceDiscount, setInvoiceDiscount] = useState('')
+  const [dueDate, setDueDate] = useState(plusDays(30))
+  const [referenceNo, setReferenceNo] = useState('')
+  const [vehicleNo, setVehicleNo] = useState('')
+  const [poNo, setPoNo] = useState('')
+  const [poDate, setPoDate] = useState('')
+  const [challanNo, setChallanNo] = useState('')
+  const [ewaybillNo, setEwaybillNo] = useState('')
+  const [transportMode, setTransportMode] = useState('Not Applicable')
+  const [terms, setTerms] = useState('1. This is an electronically generated document.\n2. All disputes are subject to seller city jurisdiction.')
+  const [notes, setNotes] = useState('')
+  const [optionalOpen, setOptionalOpen] = useState(true)
+  const [customers, setCustomers] = useState([])
+  const [products, setProducts] = useState([])
+  const [loadingDirectory, setLoadingDirectory] = useState(true)
+  const [buyerPickerOpen, setBuyerPickerOpen] = useState(false)
+  const [buyerSearch, setBuyerSearch] = useState('')
+  const [newBuyerOpen, setNewBuyerOpen] = useState(false)
+  const [newBuyerSaving, setNewBuyerSaving] = useState(false)
+  const [newBuyer, setNewBuyer] = useState({ name: '', mobile: '', email: '', gst_number: '', address: '', city: '', state: '', pincode: '' })
+  const [dispatchAddressOpen, setDispatchAddressOpen] = useState(false)
+  const [dispatchAddress, setDispatchAddress] = useState('')
+  const [bankDetailsOpen, setBankDetailsOpen] = useState(false)
+  const [bankDetails, setBankDetails] = useState({ account_name: '', bank_name: '', account_number: '', ifsc: '' })
+  const [signatureEnabled, setSignatureEnabled] = useState(false)
+  const [logoPreview, setLogoPreview] = useState('')
+  const logoInputRef = useRef(null)
+
+  useEffect(() => {
+    let alive = true
+    setLoadingDirectory(true)
+    const companyId = user?.company_id || user?.company?._id || user?.company?.id
+    Promise.allSettled([
+      customerApi.list({ limit: 500 }),
+      productApi.list({ limit: 500 }),
+      companyId ? companyApi.get(companyId) : Promise.resolve(null),
+    ]).then(([customerResult, productResult, companyResult]) => {
+      if (!alive) return
+      const unpack = value => value?.data ?? value
+      if (customerResult.status === 'fulfilled') {
+        const payload = unpack(customerResult.value)
+        setCustomers(Array.isArray(payload?.customers) ? payload.customers : Array.isArray(payload?.data?.customers) ? payload.data.customers : Array.isArray(payload) ? payload : [])
+      }
+      if (productResult.status === 'fulfilled') {
+        const payload = unpack(productResult.value)
+        setProducts(Array.isArray(payload?.products) ? payload.products : Array.isArray(payload?.data?.products) ? payload.data.products : Array.isArray(payload) ? payload : [])
+      }
+      if (companyResult?.status === 'fulfilled' && companyResult.value) {
+        const payload = unpack(companyResult.value)
+        const company = payload?.data?.company || payload?.company || payload?.data || payload
+        if (company && typeof company === 'object') setSupplier(current => ({
+          ...current,
+          name: company.name || current.name,
+          gst_number: company.gst_number || current.gst_number,
+          address: [company.address, company.city, company.state, company.pin_code].filter(Boolean).join(', ') || current.address,
+          mobile: company.mobile || current.mobile,
+          email: company.email || current.email,
+          logo_url: company.logo_url || current.logo_url,
+        }))
+      }
+      setLoadingDirectory(false)
+    })
+    return () => { alive = false }
+  }, [user?.company_id, user?.company?._id, user?.company?.id])
+
+  const changeItem = (index, field, value) => setItems(current => current.map((item, i) => {
+    if (i !== index) return item
+    const next = { ...item, [field]: value }
+    const qty = Number(next.qty) || 0
+    const rate = Number(next.rate) || 0
+    const discountPct = Number(next.disc) || 0
+    const gstPct = Number(next.gst_percent) || 0
+    const gross = qty * rate
+    const discount = gross * discountPct / 100
+    const net = gross - discount
+    const taxable = next.tax_type === 'Inclusive' ? net / (1 + gstPct / 100) : net
+    const gst = next.tax_type === 'Inclusive' ? net - taxable : taxable * gstPct / 100
+    return { ...next, taxable_amount: +taxable.toFixed(2), gst_amount: +gst.toFixed(2), total: +(taxable + gst).toFixed(2) }
+  }))
+
+  const addItem = () => setItems(current => [...current, {
+    _key: `${Date.now()}-${Math.random()}`, product_name: '', hsn_code: '', unit: 'Sq Ft',
+    qty: 1, rate: '', disc: 0, gst_percent: 18, tax_type: 'Exclusive',
+    taxable_amount: 0, gst_amount: 0, total: 0,
+  }])
+  const selectBuyer = customer => {
+    setBuyerId(customer._id || customer.id || '')
+    setBuyer({
+      name: customer.name || '', phone: customer.mobile || customer.phone || '', email: customer.email || '',
+      gstin: customer.gst_number || customer.gstin || '', billing_address: customer.address || customer.billing_address || '',
+      shipping_address: customer.shipping_address || customer.address || '',
+    })
+    setBuyerPickerOpen(false)
+  }
+  const createBuyer = async () => {
+    if (!newBuyer.name.trim()) { alert('Buyer name is required.'); return }
+    if (!newBuyer.mobile.trim()) { alert('Buyer phone number is required.'); return }
+    setNewBuyerSaving(true)
+    try {
+      const result = await customerApi.create({ ...newBuyer, name: newBuyer.name.trim(), biz_type: 'Retailer' })
+      const created = result?.data?.customer || result?.customer || result?.data || result
+      setCustomers(current => [created, ...current])
+      selectBuyer(created)
+      setNewBuyerOpen(false)
+      setNewBuyer({ name: '', mobile: '', email: '', gst_number: '', address: '', city: '', state: '', pincode: '' })
+    } catch (err) {
+      alert(err?.response?.data?.message || err?.message || 'Could not add buyer.')
+    } finally { setNewBuyerSaving(false) }
+  }
+  const chooseProduct = (index, productName) => {
+    const match = products.find(product => product.name?.toLowerCase() === productName.trim().toLowerCase())
+    if (!match) {
+      setItems(current => current.map((item, i) => i === index
+        ? { ...item, product_id: '', product_code: '', hsn_code: '', product_name: productName }
+        : item))
+      return
+    }
+    setItems(current => current.map((item, i) => {
+      if (i !== index) return item
+      const next = {
+        ...item,
+        product_id: match._id || match.id || '',
+        product_name: match.name || '',
+        product_code: match.code || '',
+        hsn_code: match.hsn_code || '',
+        unit: match.unit || item.unit || 'Pcs',
+        gst_percent: match.gst_percent ?? item.gst_percent ?? 18,
+        rate: match.mrp || match.dealer_price || match.retail_price || item.rate || '',
+      }
+      const qty = Number(next.qty) || 0
+      const gross = qty * (Number(next.rate) || 0)
+      const net = gross - gross * (Number(next.disc) || 0) / 100
+      const taxable = next.tax_type === 'Inclusive' ? net / (1 + (Number(next.gst_percent) || 0) / 100) : net
+      const gst = next.tax_type === 'Inclusive' ? net - taxable : taxable * (Number(next.gst_percent) || 0) / 100
+      return { ...next, taxable_amount: +taxable.toFixed(2), gst_amount: +gst.toFixed(2), total: +(taxable + gst).toFixed(2) }
+    }))
+  }
+  const subtotal = items.reduce((sum, item) => sum + (Number(item.taxable_amount) || 0), 0)
+  const gstTotal = items.reduce((sum, item) => sum + (Number(item.gst_amount) || 0), 0)
+  const grandTotal = subtotal + gstTotal + (Number(freight) || 0) - (Number(invoiceDiscount) || 0)
+  const money = amount => `₹ ${Number(amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+  const handleSave = async () => {
+    if (!buyer.name.trim()) { alert('Buyer name is required.'); return }
+    const validItems = items.filter(item => item.product_name?.trim())
+    if (!validItems.length) { alert('Add at least one item.'); return }
+    setSaving(true)
+    try {
+      const invoiceItems = validItems.map(({ _key, tax_type, ...item }) => item)
+      await invoiceApi.create({
+        invoice_no: [invoicePrefix.trim(), invoiceNo.trim()].filter(Boolean).join('-') || undefined,
+        customer_id: buyerId || undefined,
+        customer_name: buyer.name.trim(), customer_phone: buyer.phone,
+        customer_email: buyer.email, gstin: buyer.gstin,
+        billing_address: buyer.billing_address, shipping_address: buyer.shipping_address,
+        invoice_date: invoiceDate, due_date: dueDate || undefined,
+        items: invoiceItems, subtotal, gst_amount: gstTotal,
+        freight_charges: Number(freight) || 0,
+        discount_amount: Number(invoiceDiscount) || 0,
+        grand_total: grandTotal,
+        invoice_metadata: {
+          invoice_type: invoiceType,
+          supplier_logo: logoPreview || supplier.logo_url,
+          dispatch_address: dispatchAddress,
+          transportation: { mode: transportMode, lr_number: referenceNo, vehicle_number: vehicleNo },
+          other_details: { po_number: poNo, po_date: poDate, challan_number: challanNo, ewaybill_number: ewaybillNo },
+          bank_details: bankDetails,
+          signature_enabled: signatureEnabled,
+        },
+        remarks: [prefillData?.remarks, `Invoice type: ${invoiceType}`, referenceNo && `Reference: ${referenceNo}`,
+          vehicleNo && `Vehicle: ${vehicleNo}`, poNo && `PO No: ${poNo}`, challanNo && `Challan No: ${challanNo}`,
+          poDate && `PO Date: ${poDate}`, ewaybillNo && `E-Waybill No: ${ewaybillNo}`, transportMode !== 'Not Applicable' && `Transport: ${transportMode}`,
+          dispatchAddress && `Dispatch address: ${dispatchAddress}`,
+          Object.values(bankDetails).some(Boolean) && `Bank details: ${Object.values(bankDetails).filter(Boolean).join(' / ')}`,
+          signatureEnabled && 'Signature and stamp enabled',
+          notes && `Notes: ${notes}`].filter(Boolean).join(' · '),
+        terms,
+      })
+      alert('Invoice created successfully.')
+      onClose()
+    } catch (err) {
+      alert(err?.response?.data?.message || err?.message || 'Could not create invoice.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const sectionBar = { display: 'flex', alignItems: 'center', gap: 12, padding: '14px 18px', background: '#EEF1F6', color: '#1E2D4A', borderLeft: '4px solid #F26522', fontSize: 16, fontWeight: 800 }
+  const sectionCard = { background: '#fff', border: '1px solid #D7DEE8', borderRadius: 12, overflow: 'hidden', marginBottom: 16, boxShadow: '0 3px 12px rgba(30,45,74,.06)' }
+  const control = { width: '100%', minWidth: 0, padding: '10px 12px', border: '1px solid #CBD5E1', borderRadius: 8, background: '#F8FAFC', fontSize: 14, color: '#1E2D4A', boxSizing: 'border-box' }
+  const field = (label, value, onChange, type = 'text', placeholder = '') => <label style={{ display: 'block', minWidth: 0 }}>
+    <span style={{ display: 'block', fontSize: 13, fontWeight: 700, color: '#526078', margin: '0 0 7px' }}>{label}</span>
+    <input type={type} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} style={control} />
+  </label>
+
+  return <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: '#F3F5F8', overflowY: 'auto', color: '#1E2D4A' }}>
+    <style>{`@media(max-width:800px){.stone-invoice-top{grid-template-columns:1fr!important}.stone-invoice-top-left{border-right:0!important;border-bottom:1px solid #e8e8e8}.stone-invoice-optional{grid-template-columns:1fr!important}.stone-invoice-buyer-fields{grid-template-columns:1fr!important}.stone-invoice-detail-fields{grid-template-columns:repeat(2,minmax(0,1fr))!important}.stone-invoice-header{padding:0 12px!important;gap:8px!important}.stone-invoice-title{font-size:20px!important}.stone-invoice-header button{width:auto!important;padding:8px 12px!important}.stone-invoice-body{padding:0 10px 20px!important;margin-top:12px!important}}`}</style>
+    <header className="stone-invoice-header" style={{ position: 'sticky', top: 0, zIndex: 5, minHeight: 76, padding: '0 24px', background: '#1E2D4A', color: '#fff', borderBottom: '4px solid #F26522', display: 'flex', alignItems: 'center', gap: 18, boxShadow: '0 3px 12px rgba(30,45,74,.18)' }}>
+      <button type="button" onClick={onClose} aria-label="Back" style={{ border: 0, background: 'none', color: '#fff', fontSize: 28, cursor: 'pointer' }}>‹</button>
+      <div className="stone-invoice-title" style={{ fontSize: 25, fontWeight: 700 }}>Stone Invoice <span style={{ display: 'inline-block', padding: '5px 11px', borderRadius: 8, background: '#F26522', color: '#fff', fontSize: 12, verticalAlign: 'middle', letterSpacing: '.06em' }}>NEW</span></div>
+      <div style={{ marginLeft: 'auto', display: 'flex', gap: 12 }}>
+        <button type="button" onClick={onClose} disabled={saving} style={{ ...control, width: 150, background: '#F3F2EF', border: 0, fontSize: 16, cursor: 'pointer' }}>Cancel</button>
+        <button type="button" onClick={handleSave} disabled={saving} style={{ width: 170, border: 0, borderRadius: 9, background: '#F26522', color: '#fff', fontSize: 16, fontWeight: 800, cursor: 'pointer', boxShadow: '0 4px 12px rgba(242,101,34,.3)' }}>{saving ? 'Saving…' : 'Save Invoice'}</button>
+      </div>
+    </header>
+    <main className="stone-invoice-body" style={{ maxWidth: 1500, margin: '28px auto', padding: '0 22px 30px' }}>
+      <section className="stone-invoice-top" style={{ ...sectionCard, display: 'grid', gridTemplateColumns: '40% 60%' }}>
+        <div className="stone-invoice-top-left" style={{ padding: 18, borderRight: '1px solid #E8E8E8' }}>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 28 }}>
+            {['Tax Invoice', 'Bill of Supply', 'Export Invoice'].map(type => <label key={type} style={{ display: 'inline-flex', gap: 8, alignItems: 'center', fontSize: 15, cursor: 'pointer' }}><input type="radio" checked={invoiceType === type} onChange={() => setInvoiceType(type)} style={{ accentColor: '#F26522', width: 18, height: 18 }} />{type}</label>)}
+          </div>
+          <div className="stone-invoice-detail-fields" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '18px 28px' }}>
+            {field('Invoice Prefix', invoicePrefix, setInvoicePrefix, 'text', 'No Prefix')}
+            {field('Invoice No.', invoiceNo, setInvoiceNo, 'text', '1')}
+            {field('Invoice Date', invoiceDate, setInvoiceDate, 'date')}
+          </div>
+        </div>
+        <div>
+          <div style={sectionBar}>▤ &nbsp; SUPPLIER DETAILS</div>
+          <div style={{ minHeight: 190, padding: 22, position: 'relative' }}>
+            <div style={{ fontSize: 21, fontWeight: 800 }}>{supplier.name}</div>
+            {supplier.gst_number && <div style={{ marginTop: 8, color: '#555' }}>GSTIN: {supplier.gst_number}</div>}
+            {supplier.address && <div style={{ marginTop: 6, color: '#555', maxWidth: '75%' }}>{supplier.address}</div>}
+            {(supplier.mobile || supplier.email) && <div style={{ marginTop: 5, color: '#555', maxWidth: '75%' }}>{[supplier.mobile, supplier.email].filter(Boolean).join(' · ')}</div>}
+            <button type="button" onClick={() => setDispatchAddressOpen(open => !open)} style={{ marginTop: 18, border: '1px solid #F26522', borderRadius: 9, padding: '9px 16px', background: '#FFF3EC', color: '#C84916', cursor: 'pointer', fontWeight: 700 }}>{dispatchAddressOpen ? '− Remove Dispatch Address' : '＋ Add Dispatch Address (Consignor)'}</button>
+            {dispatchAddressOpen && <textarea value={dispatchAddress} onChange={e => setDispatchAddress(e.target.value)} placeholder="Enter dispatch address" style={{ ...control, display: 'block', marginTop: 10, maxWidth: '72%', background: '#fff' }} />}
+            <input ref={logoInputRef} type="file" accept="image/*" hidden onChange={e => {
+              const file = e.target.files?.[0]
+              if (!file) return
+              if (file.size > 1024 * 1024) { alert('Please choose a logo smaller than 1 MB.'); e.target.value = ''; return }
+              const reader = new FileReader()
+              reader.onload = () => setLogoPreview(String(reader.result || ''))
+              reader.readAsDataURL(file)
+            }} />
+            <button type="button" onClick={() => logoInputRef.current?.click()} style={{ position: 'absolute', right: 22, top: 20, width: 80, height: 80, border: 0, borderRadius: '50%', background: '#EEE', color: '#777', display: 'grid', placeContent: 'center', textAlign: 'center', fontSize: 13, cursor: 'pointer', overflow: 'hidden' }}>{logoPreview || supplier.logo_url ? <img src={logoPreview || supplier.logo_url} alt="Invoice logo preview" style={{ width: 80, height: 80, objectFit: 'cover' }} /> : <>▧<br />Add Logo</>}</button>
+          </div>
+        </div>
+      </section>
+
+      <section style={sectionCard}>
+        <div style={{ ...sectionBar, justifyContent: 'space-between' }}><span>♙ &nbsp; BUYER DETAILS</span><span style={{ display: 'flex', gap: 10 }}><button type="button" onClick={() => setBuyerPickerOpen(true)} style={{ border: 0, borderRadius: 8, padding: '10px 18px', background: '#1E2D4A', color: '#fff', fontSize: 14, cursor: 'pointer' }}>Select Buyer</button><button type="button" onClick={() => setNewBuyerOpen(true)} style={{ border: '1px solid #F26522', borderRadius: 8, padding: '10px 18px', background: '#FFF3EC', color: '#C84916', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>＋ Add New Buyer</button></span></div>
+        <div className="stone-invoice-buyer-fields" style={{ padding: 18, display: 'grid', gridTemplateColumns: 'repeat(3,minmax(150px,1fr))', gap: 12 }}>
+          <label style={{ display: 'block', minWidth: 0 }}><span style={{ display: 'block', fontSize: 13, fontWeight: 700, color: '#526078', margin: '0 0 7px' }}>Buyer Name *</span><input ref={buyerNameRef} value={buyer.name} onChange={e => { setBuyerId(''); setBuyer(current => ({ ...current, name: e.target.value })) }} placeholder="Enter buyer name" style={control} /></label>
+          {field('Phone Number', buyer.phone, value => setBuyer(current => ({ ...current, phone: value })), 'tel', 'Enter phone number')}
+          {field('GSTIN', buyer.gstin, value => setBuyer(current => ({ ...current, gstin: value })), 'text', 'Enter GSTIN')}
+          {field('Billing Address', buyer.billing_address, value => setBuyer(current => ({ ...current, billing_address: value })), 'text', 'Enter billing address')}
+          {field('Shipping Address', buyer.shipping_address, value => setBuyer(current => ({ ...current, shipping_address: value })), 'text', 'Enter shipping address')}
+          {field('Email', buyer.email, value => setBuyer(current => ({ ...current, email: value })), 'email', 'Enter email')}
+        </div>
+      </section>
+
+      <section style={sectionCard}>
+        <div style={{ ...sectionBar, justifyContent: 'space-between' }}><span>⬡ &nbsp; ITEM DETAILS</span><button type="button" onClick={addItem} style={{ border: '1px solid #F26522', borderRadius: 8, padding: '10px 16px', background: '#FFF3EC', color: '#C84916', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>＋ Add New Item</button></div>
+        <div style={{ overflowX: 'auto' }}>
+          <datalist id="stone-invoice-product-list">{products.map(product => <option key={product._id || product.id || product.name} value={product.name} />)}</datalist>
+          <table style={{ width: '100%', minWidth: 1140, borderCollapse: 'collapse', background: '#fff' }}>
+            <thead><tr style={{ background: '#EEF1F6', color: '#1E2D4A' }}>{['#','Item Name','HSN','Qty','Unit','Price','Tax Type','Discount','Taxable Value','GST',''].map(label => <th key={label} style={{ padding: '12px 10px', textAlign: 'left', fontWeight: 700, borderBottom: '2px solid #F26522' }}>{label}</th>)}</tr></thead>
+            <tbody>{items.map((item, index) => <tr key={item._key} style={{ borderBottom: '1px solid #E2E8F0' }}>
+              <td style={{ padding: 8, color: '#777' }}>{index + 1}</td>
+              <td style={{ padding: 8, minWidth: 230 }}><input list="stone-invoice-product-list" value={item.product_name || ''} onChange={e => chooseProduct(index, e.target.value)} placeholder={loadingDirectory ? 'Loading items…' : 'Search or enter item'} style={control} /></td>
+              <td style={{ padding: 8, width: 100 }}><input value={item.hsn_code || ''} onChange={e => changeItem(index, 'hsn_code', e.target.value)} placeholder="-" style={control} /></td>
+              <td style={{ padding: 8, width: 75 }}><input type="number" min="0" value={item.qty ?? ''} onChange={e => changeItem(index, 'qty', e.target.value)} style={control} /></td>
+              <td style={{ padding: 8, width: 95 }}><input value={item.unit || ''} onChange={e => changeItem(index, 'unit', e.target.value)} style={control} /></td>
+              <td style={{ padding: 8, width: 120 }}><input type="number" min="0" value={item.rate ?? ''} onChange={e => changeItem(index, 'rate', e.target.value)} style={control} /></td>
+              <td style={{ padding: 8, width: 130 }}><select value={item.tax_type || 'Exclusive'} onChange={e => changeItem(index, 'tax_type', e.target.value)} style={control}><option>Exclusive</option><option>Inclusive</option></select></td>
+              <td style={{ padding: 8, width: 100 }}><input type="number" min="0" max="100" value={item.disc ?? 0} onChange={e => changeItem(index, 'disc', e.target.value)} style={control} /></td>
+              <td style={{ padding: 8, textAlign: 'right', whiteSpace: 'nowrap' }}>{money(item.taxable_amount)}</td>
+              <td style={{ padding: 8, width: 100 }}><select value={item.gst_percent ?? 18} onChange={e => changeItem(index, 'gst_percent', e.target.value)} style={control}>{[0,5,12,18,28].map(rate => <option key={rate} value={rate}>{rate}%</option>)}</select></td>
+              <td style={{ padding: 8 }}><button type="button" onClick={() => setItems(current => current.filter((_, i) => i !== index))} aria-label="Remove item" style={{ border: 0, background: 'transparent', color: '#A33', cursor: 'pointer' }}>×</button></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr minmax(360px,42%)', gap: 20, padding: '12px 18px 20px' }}>
+          <button type="button" onClick={addItem} style={{ height: 42, border: '1px solid #F26522', borderRadius: 9, background: '#FFF3EC', color: '#C84916', fontWeight: 700, cursor: 'pointer', maxWidth: 440 }}>＋ Add More Item</button>
+          <div>
+            {[['Taxable Amount', subtotal], ['GST Amount', gstTotal], ['Total Amount', subtotal + gstTotal], ['Freight / Other Charges', Number(freight) || 0], ['Invoice Discount', Number(invoiceDiscount) || 0]].map(([label, value]) => <div key={label} style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 4px', borderBottom: '1px dashed #CFCFCB', fontSize: 15 }}><span>{label}</span><b>{money(value)}</b></div>)}
+            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '12px 12px', marginTop: 8, borderRadius: 8, background: '#FFF3EC', color: '#C84916', fontSize: 21, fontWeight: 800 }}><span>Invoice Total</span><span>{money(grandTotal)}</span></div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 8 }}>{field('Freight Charges', freight, setFreight, 'number', '0.00')}{field('Invoice Level Discount', invoiceDiscount, setInvoiceDiscount, 'number', '0.00')}</div>
+          </div>
+        </div>
+      </section>
+
+      <div style={{ textAlign: 'left', borderLeft: '4px solid #F26522', borderRadius: 8, padding: '12px 16px', background: '#EEF1F6', color: '#1E2D4A', fontWeight: 800, margin: '22px 0 12px' }}>MORE INVOICE DETAILS</div>
+      <section className="stone-invoice-optional" style={{ ...sectionCard, display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
+        <div style={{ borderRight: '1px solid #D7DEE8' }}>
+          <div style={sectionBar}>♧ &nbsp; TRANSPORTATION DETAILS</div>
+          <div style={{ padding: 18, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+            <label><span style={{ display: 'block', fontSize: 13, fontWeight: 700, marginBottom: 7 }}>Transportation Mode</span><select value={transportMode} onChange={e => setTransportMode(e.target.value)} style={control}>{['Road','Rail','Air','Ship/Road Cum Ship','Not Applicable'].map(mode => <option key={mode}>{mode}</option>)}</select></label>
+            {field('LR Number', referenceNo, setReferenceNo, 'text', 'Enter LR Number')}
+            {field('Vehicle No.', vehicleNo, setVehicleNo, 'text', 'Enter Vehicle No.')}
+            {field('Due Date', dueDate, setDueDate, 'date')}
+          </div>
+        </div>
+        <div>
+          <div style={{ ...sectionBar, justifyContent: 'space-between' }}><span>▦ &nbsp; OTHER DETAILS</span><button type="button" onClick={() => setOptionalOpen(open => !open)} style={{ border: 0, background: 'transparent', cursor: 'pointer', fontSize: 18 }}>{optionalOpen ? '⌃' : '⌄'}</button></div>
+          {optionalOpen && <div style={{ padding: 18, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+            {field('PO Number', poNo, setPoNo, 'text', 'Enter PO Number')}
+            {field('PO Date', poDate, setPoDate, 'date')}
+            {field('Challan Number', challanNo, setChallanNo, 'text', 'Enter Challan Number')}
+            {field('E-Waybill Number', ewaybillNo, setEwaybillNo, 'text', 'Enter E-Waybill Number')}
+          </div>}
+        </div>
+      </section>
+
+      <section style={sectionCard}><div style={{ ...sectionBar, justifyContent: 'space-between' }}><span>▤ &nbsp; BANK / PAYMENT DETAILS (OPTIONAL)</span><button type="button" onClick={() => setBankDetailsOpen(open => !open)} style={{ ...control, width: 'auto', background: '#fff', cursor: 'pointer' }}>{bankDetailsOpen ? '− Hide Bank Details' : '＋ Add New Bank Details'}</button></div>{bankDetailsOpen && <div style={{ padding: 18, display: 'grid', gridTemplateColumns: 'repeat(4,minmax(140px,1fr))', gap: 12 }}>{field('Account Holder', bankDetails.account_name, value => setBankDetails(current => ({ ...current, account_name: value })))}{field('Bank Name', bankDetails.bank_name, value => setBankDetails(current => ({ ...current, bank_name: value })))}{field('Account Number', bankDetails.account_number, value => setBankDetails(current => ({ ...current, account_number: value })))}{field('IFSC', bankDetails.ifsc, value => setBankDetails(current => ({ ...current, ifsc: value })))}</div>}</section>
+      <section style={sectionCard}><div style={sectionBar}>▤ &nbsp; TERMS AND CONDITIONS</div><div style={{ padding: 18 }}><textarea value={terms} onChange={e => setTerms(e.target.value)} rows={3} style={{ ...control, background: '#fff' }} /></div></section>
+      <section style={sectionCard}><div style={{ ...sectionBar, justifyContent: 'space-between' }}><span>▤ &nbsp; NOTES</span>{field('Add Note', notes, setNotes, 'text', 'Enter a note')}</div></section>
+      <section style={sectionCard}><div style={{ ...sectionBar, justifyContent: 'space-between' }}><span>♙ &nbsp; SIGNATURE AND STAMP</span><input type="checkbox" checked={signatureEnabled} onChange={e => setSignatureEnabled(e.target.checked)} aria-label="Enable signature and stamp" /></div></section>
+    </main>
+    {buyerPickerOpen && <div onClick={() => setBuyerPickerOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 20, background: '#0007', display: 'grid', placeItems: 'center', padding: 16 }}><div onClick={e => e.stopPropagation()} style={{ width: 'min(560px,100%)', maxHeight: '80vh', overflowY: 'auto', background: '#fff', borderRadius: 10, padding: 20 }}><div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}><b style={{ fontSize: 18 }}>Select Buyer</b><button type="button" onClick={() => setBuyerPickerOpen(false)} style={{ marginLeft: 'auto', border: 0, background: 'none', fontSize: 24, cursor: 'pointer' }}>×</button></div><input value={buyerSearch} onChange={e => setBuyerSearch(e.target.value)} placeholder="Search buyers by name or phone" style={control} /><div style={{ marginTop: 10 }}>{loadingDirectory ? <div style={{ padding: 18 }}>Loading buyers…</div> : customers.filter(customer => `${customer.name || ''} ${customer.mobile || ''}`.toLowerCase().includes(buyerSearch.toLowerCase())).map(customer => <button type="button" key={customer._id || customer.id} onClick={() => selectBuyer(customer)} style={{ width: '100%', textAlign: 'left', padding: 12, border: 0, borderBottom: '1px solid #eee', background: '#fff', cursor: 'pointer' }}><b>{customer.name}</b><span style={{ display: 'block', fontSize: 12, color: '#777' }}>{customer.mobile || customer.email || ''}</span></button>)}</div></div></div>}
+    {newBuyerOpen && <div onClick={() => setNewBuyerOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 21, background: '#0007', display: 'grid', placeItems: 'center', padding: 16 }}><div onClick={e => e.stopPropagation()} style={{ width: 'min(680px,100%)', maxHeight: '90vh', overflowY: 'auto', background: '#fff', borderRadius: 10, padding: 20 }}><div style={{ display: 'flex', alignItems: 'center', marginBottom: 14 }}><b style={{ fontSize: 18 }}>Add New Buyer</b><button type="button" onClick={() => setNewBuyerOpen(false)} style={{ marginLeft: 'auto', border: 0, background: 'none', fontSize: 24, cursor: 'pointer' }}>×</button></div><div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>{[['Buyer Name','name'],['Phone *','mobile'],['Email','email'],['GSTIN','gst_number'],['Address','address'],['City','city'],['State','state'],['Pincode','pincode']].map(([label,key]) => <label key={key}><span style={{ display: 'block', marginBottom: 6, fontSize: 13, fontWeight: 700 }}>{label}{key === 'name' ? ' *' : ''}</span><input value={newBuyer[key]} onChange={e => setNewBuyer(current => ({ ...current, [key]: e.target.value }))} style={control} /></label>)}</div><div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}><button type="button" onClick={() => setNewBuyerOpen(false)} style={{ ...control, width: 'auto', background: '#fff', cursor: 'pointer' }}>Cancel</button><button type="button" onClick={createBuyer} disabled={newBuyerSaving} style={{ border: 0, borderRadius: 6, background: '#F26522', color: '#fff', padding: '10px 20px', fontWeight: 800, cursor: 'pointer' }}>{newBuyerSaving ? 'Saving…' : 'Save Buyer'}</button></div></div></div>}
+  </div>
 }
 
 // ── Record Payment Modal ───────────────────────────────────────

@@ -22,6 +22,13 @@ export const companyApi = {
   create: (data) =>
     api.post('/companies', data).then(r => r.data),
 
+  // ── Upload registration KYC files (PDF/JPG/PNG, up to 5 MB each) ──
+  uploadDocuments: (id, files = {}) => {
+    const formData = new FormData()
+    Object.entries(files).forEach(([field, file]) => { if (file) formData.append(field, file) })
+    return api.post(`/companies/${id}/documents`, formData, { headers: { 'Content-Type': undefined } }).then(r => r.data)
+  },
+
   // ── Update company details ────────────────────────────────
   update: (id, data) =>
     api.put(`/companies/${id}`, data).then(r => r.data),

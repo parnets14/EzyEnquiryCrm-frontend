@@ -106,7 +106,7 @@ export function ErpProvider({ children }) {
         paymentApi.listPayables({ limit: 100 }),       // 7
         paymentApi.listTransactions({ limit: 100 }),   // 8
         notificationApi.list({ limit: 50 }),           // 9
-        productApi.list({ limit: 200 }),               // 10
+        productApi.list({ limit: 1000 }),               // 10
         categoryApi.list(),                            // 11
         brandApi.list(),                               // 12
         subCategoryApi.list(),                         // 13

@@ -117,6 +117,27 @@ export const productApi = {
   delete: (id) =>
     api.delete(`/products/${id}`).then(r => r.data),
 
+  // Bulk import products from a spreadsheet (xlsx/xls/csv).
+  // `file` is a File/Blob — the backend parses rows, resolves brand/category
+  // by name, and creates products row-by-row.
+  // Returns { total, imported, errors:[...], imported_items:[...] }.
+  bulkUpload: (file) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return api.post('/products/bulk-upload', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }).then(r => r.data)
+  },
+
+  // Parse a catalogue PDF → returns structured preview rows (no products saved).
+  pdfPreview: (file) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return api.post('/products/pdf-preview', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }).then(r => r.data)
+  },
+
   // Update per-company access control (unique-code visibility).
   // payload: { shared_with_all: boolean, allowed_company_codes: string[] }
   // Sent as multipart/form-data so the existing product-update pipeline

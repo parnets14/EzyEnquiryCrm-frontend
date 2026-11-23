@@ -2553,6 +2553,87 @@ export default function ProductManagement({
 
   const [search,       setSearch]       = useState('')
   const [page,         setPage]         = useState(1)
+  // Column picker: every field a user can show, in a fixed master list.
+  const ALL_COLUMNS = [
+    { key:'image',      label:'Image' },
+    { key:'code',       label:'Product Code' },
+    { key:'name',       label:'Product Name' },
+    { key:'owner',      label:'Owner' },
+    { key:'ownerCode',  label:'Owner Code' },
+    { key:'ownerType',  label:'Owner Type' },
+    { key:'addedBy',    label:'Added By (User)' },
+    { key:'brand',      label:'Brand' },
+    { key:'category',   label:'Category' },
+    { key:'collection', label:'Collection' },
+    { key:'size',       label:'Size' },
+    { key:'finish',     label:'Finish' },
+    { key:'surface',    label:'Surface' },
+    { key:'thickness',  label:'Thickness' },
+    { key:'tileType',   label:'Type' },
+    { key:'grade',      label:'Grade' },
+    { key:'packing',    label:'Packing' },
+    { key:'unit',       label:'Unit' },
+    { key:'gst',        label:'GST %' },
+    { key:'hsn',        label:'HSN Code' },
+    { key:'mrp',        label:'MRP' },
+    { key:'purchase',   label:'Purchase Price' },
+    { key:'retail',     label:'Retail Rate' },
+    { key:'wholesale',  label:'Wholesale Rate' },
+    { key:'status',     label:'Status' },
+  ]
+  const COL_LABEL = Object.fromEntries(ALL_COLUMNS.map(c => [c.key, c.label]))
+  const COL_ALIGN = { packing:'center', unit:'center', gst:'center', mrp:'right', purchase:'right', retail:'right', wholesale:'right' }
+  // columnOrder = ordered list of the columns the user has chosen to show.
+  const DEFAULT_COLS = ['image','code','name','owner','brand','category','size','finish','unit','gst','mrp','status']
+  const [columnOrder, setColumnOrder] = useState(() => DEFAULT_COLS)
+  // Excel-like resizing: per-column widths (px) and a uniform row height (px).
+  const [colWidths, setColWidths] = useState({})   // { key: widthPx }
+  const [rowHeight, setRowHeight] = useState(36)
+  const resizeRef = useRef(null)  // active drag info
+  const startColResize = (key, e) => {
+    e.preventDefault(); e.stopPropagation()
+    const th = e.currentTarget.closest('th')
+    resizeRef.current = { type:'col', key, startX: e.clientX, startW: th ? th.offsetWidth : 120 }
+    const move = (ev) => {
+      const r = resizeRef.current; if (!r) return
+      const w = Math.max(48, r.startW + (ev.clientX - r.startX))
+      setColWidths(prev => ({ ...prev, [r.key]: w }))
+    }
+    const up = () => { resizeRef.current = null; document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up) }
+    document.addEventListener('mousemove', move); document.addEventListener('mouseup', up)
+  }
+  const startRowResize = (e) => {
+    e.preventDefault(); e.stopPropagation()
+    resizeRef.current = { type:'row', startY: e.clientY, startH: rowHeight }
+    const move = (ev) => {
+      const r = resizeRef.current; if (!r) return
+      setRowHeight(Math.max(28, Math.min(120, r.startH + (ev.clientY - r.startY))))
+    }
+    const up = () => { resizeRef.current = null; document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up) }
+    document.addEventListener('mousemove', move); document.addEventListener('mouseup', up)
+  }
+  const visibleCols = { has: (k) => columnOrder.includes(k), size: columnOrder.length }
+  const [colPickerOpen, setColPickerOpen] = useState(false)
+  const [colSearch, setColSearch] = useState('')
+  const colPickerRef = useRef(null)
+  const toggleCol = (key) => setColumnOrder(prev =>
+    prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key])
+  const moveCol = (key, dir) => setColumnOrder(prev => {
+    const i = prev.indexOf(key)
+    const j = i + dir
+    if (i < 0 || j < 0 || j >= prev.length) return prev
+    const next = [...prev]
+    ;[next[i], next[j]] = [next[j], next[i]]
+    return next
+  })
+  useEffect(() => {
+    if (!colPickerOpen) return
+    const handler = (e) => { if (colPickerRef.current && !colPickerRef.current.contains(e.target)) setColPickerOpen(false) }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [colPickerOpen])
+
+
   const [filterBrand,  setFilterBrand]  = useState('')
   const [filterCat,    setFilterCat]    = useState('')
   const [filterSubCat, setFilterSubCat] = useState('')
@@ -2794,6 +2875,23 @@ export default function ProductManagement({
     } finally { setSaving(false) }
   }
 
+  // Reactivate (continue) a discontinued product.
+  const handleContinue = async (product) => {
+    if (!mayEdit) return fire('You do not have permission to change products.', 'error')
+    if (!canManageProduct(product)) return fire('You cannot manage this product.', 'error')
+    const id = product._id || product.id
+    setSaving(true)
+    try {
+      const result = await updateProduct?.(id, { is_active: true })
+      if (result?.success === false) throw new Error(result.message || 'Product update failed')
+      if (isSuperAdmin) await loadAdminProducts()
+      fire('Product continued (Active)')
+    } catch (err) {
+      fire(`Error: ${err.message || 'Could not continue product'}`, 'error')
+      if (isSuperAdmin) await loadAdminProducts()
+    } finally { setSaving(false) }
+  }
+
   const fmtP = (v) => {
     const n = parseFloat(v) || 0
     return n > 0 ? `₹${n.toLocaleString('en-IN', { maximumFractionDigits:2 })}` : '—'
@@ -2980,9 +3078,9 @@ export default function ProductManagement({
         <div style={{ padding: '12px 16px', borderBottom: activeFilters > 0 ? '1px solid var(--border)' : 'none', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
 
           {/* Search */}
-          <div className="search-bar" style={{ flex: '1 1 200px', maxWidth: 260 }}>
-            <Search size={14} />
-            <input placeholder="Search name, code…" value={search} onChange={e => setSearch(e.target.value)} />
+          <div className="search-bar" style={{ flex: '1 1 240px', maxWidth: 320 }}>
+            <Search size={15} />
+            <input placeholder="Search products by name or code…" value={search} onChange={e => setSearch(e.target.value)} />
             {search && (
               <button onClick={() => setSearch('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'flex', padding: 0 }}>
                 <X size={12} />
@@ -3061,12 +3159,99 @@ export default function ProductManagement({
       {/* ── TABLE CARD ── */}
       <div className="card">
         <div className="card-header" style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:12, flexWrap:'wrap' }}>
-          <span className="card-title">
+          <span className="card-title" style={{ display:'inline-flex', alignItems:'center', gap:8 }}>
             All Products
-            <span style={{ fontSize:12, fontWeight:500, color:'var(--text-muted)', marginLeft:6 }}>
-              ({filtered.length}{filtered.length !== catalogProducts.length ? ` of ${catalogProducts.length}` : ''})
+            <span style={{
+              fontSize:11.5, fontWeight:800, color:'#1E2D4A', background:'#F4F6FA',
+              border:'1px solid #000', padding:'2px 10px', borderRadius:4, letterSpacing:'.2px',
+            }}>
+              {filtered.length}{filtered.length !== catalogProducts.length ? ` of ${catalogProducts.length}` : ''}
             </span>
           </span>
+          <div style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap' }}>
+            {/* Row height — drag to make rows taller / shorter (like Excel) */}
+            <div
+              onMouseDown={startRowResize}
+              title="Drag up/down to change row height"
+              style={{ display:'inline-flex', alignItems:'center', gap:6, fontSize:12, fontWeight:700, color:'#1E2D4A', padding:'6px 11px', border:'1px solid #000', borderRadius:6, background:'#F4F6FA', cursor:'ns-resize', userSelect:'none' }}
+            >
+              ⭥ Row Height
+            </div>
+            {/* Column picker — choose which individual fields show as columns */}
+            <div ref={colPickerRef} style={{ position:'relative' }}>
+              <button
+                type="button"
+                onClick={() => setColPickerOpen(o => !o)}
+                style={{
+                  display:'inline-flex', alignItems:'center', gap:7, fontSize:12.5, fontWeight:700, color:'#1E2D4A',
+                  padding:'6px 12px', border:'1px solid #000', borderRadius:6, background:'#F4F6FA', cursor:'pointer',
+                }}
+              >
+                <Layers size={14}/> View Columns ({visibleCols.size})
+                <ChevronDown size={13}/>
+              </button>
+              {colPickerOpen && (
+                <div style={{
+                  position:'absolute', top:'calc(100% + 6px)', right:0, zIndex:50,
+                  width:300, maxHeight:420, overflowY:'auto',
+                  background:'#fff', border:'1px solid #000', borderRadius:8, boxShadow:'0 10px 30px rgba(1,21,45,.18)',
+                }}>
+                  <div style={{ padding:'9px 11px', borderBottom:'1px solid #E6EBF2', position:'sticky', top:0, background:'#F4F6FA', zIndex:1 }}>
+                    <div style={{ display:'flex', alignItems:'center', gap:7, padding:'6px 10px', border:'1px solid #000', borderRadius:999, background:'#fff', marginBottom:8 }}>
+                      <Search size={13} style={{ color:'var(--text-light)' }}/>
+                      <input
+                        autoFocus
+                        placeholder="Search fields…"
+                        value={colSearch}
+                        onChange={e => setColSearch(e.target.value)}
+                        style={{ border:'none', outline:'none', background:'none', flex:1, fontSize:12.5, color:'#1E2D4A' }}
+                      />
+                      {colSearch && <X size={12} style={{ cursor:'pointer', color:'var(--text-light)' }} onClick={() => setColSearch('')}/>}
+                    </div>
+                    <div style={{ display:'flex', gap:8 }}>
+                      <button type="button" onClick={() => setColumnOrder(ALL_COLUMNS.map(c => c.key))}
+                        style={{ flex:1, fontSize:11, fontWeight:700, padding:'5px 8px', border:'1px solid #000', borderRadius:5, background:'#fff', cursor:'pointer', color:'#1E2D4A' }}>Select All</button>
+                      <button type="button" onClick={() => setColumnOrder(['name'])}
+                        style={{ flex:1, fontSize:11, fontWeight:700, padding:'5px 8px', border:'1px solid #000', borderRadius:5, background:'#fff', cursor:'pointer', color:'#1E2D4A' }}>Clear</button>
+                    </div>
+                  </div>
+
+                  {/* Selected columns — shown in order, with up/down controls */}
+                  <div style={{ padding:'6px 10px 3px', fontSize:10.5, fontWeight:800, letterSpacing:'.4px', color:'#94A3B8', textTransform:'uppercase' }}>Shown columns (drag order)</div>
+                  {columnOrder.length === 0 && <div style={{ padding:'4px 12px 8px', fontSize:12, color:'var(--text-light)' }}>None selected</div>}
+                  {columnOrder.map((key, idx) => (
+                    <div key={key} style={{ display:'flex', alignItems:'center', gap:8, padding:'5px 10px', borderBottom:'1px solid #F1F5F9' }}>
+                      <span style={{ minWidth:22, fontWeight:800, color:'#1E2D4A' }}>{idx + 1}.</span>
+                      <span style={{ flex:1, fontSize:12.5, fontWeight:700, color:'#1E2D4A' }}>{COL_LABEL[key]}</span>
+                      <button type="button" title="Move up" disabled={idx === 0} onClick={() => moveCol(key, -1)}
+                        style={{ border:'1px solid #000', borderRadius:5, background:'#F4F6FA', cursor: idx===0?'not-allowed':'pointer', opacity: idx===0?.4:1, padding:'1px 6px', fontWeight:800 }}>↑</button>
+                      <button type="button" title="Move down" disabled={idx === columnOrder.length - 1} onClick={() => moveCol(key, 1)}
+                        style={{ border:'1px solid #000', borderRadius:5, background:'#F4F6FA', cursor: idx===columnOrder.length-1?'not-allowed':'pointer', opacity: idx===columnOrder.length-1?.4:1, padding:'1px 6px', fontWeight:800 }}>↓</button>
+                      <button type="button" title="Remove" onClick={() => toggleCol(key)}
+                        style={{ border:'1px solid #000', borderRadius:5, background:'#FEF2F2', color:'#DC2626', cursor:'pointer', padding:'1px 7px', fontWeight:800 }}>×</button>
+                    </div>
+                  ))}
+
+                  {/* Hidden columns — click to add to the end (filtered by search) */}
+                  {(() => {
+                    const q = colSearch.trim().toLowerCase()
+                    const hidden = ALL_COLUMNS.filter(c => !columnOrder.includes(c.key) && c.label.toLowerCase().includes(q))
+                    if (!hidden.length) return null
+                    return (
+                      <>
+                        <div style={{ padding:'8px 10px 3px', fontSize:10.5, fontWeight:800, letterSpacing:'.4px', color:'#94A3B8', textTransform:'uppercase' }}>Add columns</div>
+                        {hidden.map(c => (
+                          <label key={c.key} style={{ display:'flex', alignItems:'center', gap:9, padding:'6px 12px', fontSize:12.5, fontWeight:600, color:'#1E2D4A', cursor:'pointer', borderBottom:'1px solid #F1F5F9' }}>
+                            <input type="checkbox" checked={false} onChange={() => toggleCol(c.key)} style={{ cursor:'pointer' }}/>
+                            {c.label}
+                          </label>
+                        ))}
+                      </>
+                    )
+                  })()}
+                </div>
+              )}
+            </div>
           {/* Select All — selects every product in the current (filtered) list */}
           <label
             style={{
@@ -3088,9 +3273,112 @@ export default function ProductManagement({
             />
             Select All{selectedIds.size > 0 ? ` · ${selectedIds.size} selected` : ''}
           </label>
+          </div>
         </div>
 
-        <div className="table-wrap">
+        {/* Slim single-line rows so all 10 products of the page show with little scrolling */}
+        <style>{`
+          /* ═══ Compact product table — navy header + boxed values ═══ */
+          .table-wrap.pm-compact { max-height: calc(100vh - 230px); overflow-y: auto; }
+          .pm-compact table { border-collapse: separate; border-spacing: 0; }
+          .pm-compact td, .pm-compact th { text-overflow: ellipsis; }
+
+          .pm-compact thead th {
+            padding: 9px 12px !important;
+            background: linear-gradient(135deg,#1E2D4A,#01152D) !important;
+            color: #CBD9EC !important;
+            font-size: 10px; font-weight: 800; letter-spacing: .6px;
+            border: none !important;
+            position: sticky; top: 0; z-index: 2;
+          }
+          .pm-compact thead th:first-child { border-radius: 10px 0 0 10px; }
+          .pm-compact thead th:last-child  { border-radius: 0 10px 10px 0; }
+
+          /* each row is one full-width box with a black border */
+          .pm-compact tbody tr {
+            background: #F7F9FC;
+            transition: box-shadow .13s, transform .06s;
+          }
+          .pm-compact tbody tr:hover { box-shadow: 0 4px 14px rgba(1,21,45,.14); transform: translateY(-1px); }
+          /* Excel-style gridlines on every cell — Arial, regular, centered, black text */
+          .pm-compact td {
+            padding: 4px 10px; font-size: 12px; line-height: 1.2;
+            font-family: Arial, Helvetica, sans-serif; font-weight: 400;
+            text-align: center !important; color: #000 !important;
+            white-space: nowrap; vertical-align: middle;
+            background: #fff !important;
+            border-right: 1px solid #C7CFDA !important;
+            border-bottom: 1px solid #C7CFDA !important;
+            overflow: hidden;
+          }
+          /* force EVERY element inside a cell to dark-black bold Arial */
+          .pm-compact td, .pm-compact td * {
+            color: #000 !important;
+            font-family: Arial, Helvetica, sans-serif !important;
+            font-weight: 700 !important;
+            font-size: 13.5px !important;
+            -webkit-font-smoothing: antialiased;
+          }
+          .pm-compact td .pm-box, .pm-compact td .pm-name, .pm-compact td .pm-code,
+          .pm-compact td .pm-val, .pm-compact td .pm-idx, .pm-compact td .pm-status, .pm-compact td .pm-stack, .pm-compact td .pm-spec {
+            justify-content: center; align-items: center; text-align: center; margin: 0 auto;
+          }
+          /* smaller "x" separator in the Size value (e.g. 600x1200x9MM) */
+          .pm-compact td .pm-x { font-size: 9px !important; font-weight: 700 !important; color: #64748B !important; margin: 0 1px; }
+          .pm-compact th { font-family: Arial, Helvetica, sans-serif; text-align: center !important; }
+          .pm-compact td:first-child { border-left: 1px solid #C7CFDA !important; }
+          .pm-compact tbody tr:first-child td { border-top: 1px solid #C7CFDA !important; }
+          /* round only the outer corners of the whole table body */
+          .pm-compact tbody tr:first-child td:first-child { border-top-left-radius: 10px; }
+          .pm-compact tbody tr:first-child td:last-child  { border-top-right-radius: 10px; }
+          .pm-compact tbody tr:last-child td:first-child  { border-bottom-left-radius: 10px; }
+          .pm-compact tbody tr:last-child td:last-child   { border-bottom-right-radius: 10px; }
+          .pm-compact tbody tr:hover td { background: #FFF8F3 !important; }
+          /* header gridlines to match the Excel grid */
+          .pm-compact thead th { border-right: 1px solid rgba(255,255,255,.18) !important; }
+          .pm-compact thead th:last-child { border-right: none !important; }
+
+          /* Excel look: plain text in cells, gridlines do the separating */
+          .pm-box, .pm-box.sm, .pm-box.brand, .pm-box.owner, .pm-spec, .pm-code, .pm-val, .pm-name {
+            display: inline-flex; align-items: center; gap: 4px;
+            padding: 0; border: none; background: none;
+            font-size: 12px; font-weight: 600; color: #1E2D4A;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+          }
+          .pm-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+          .pm-compact .pm-thumb { width: 30px !important; height: 30px !important; border-radius: 4px !important; border: 1px solid #CBD5E1; }
+
+          .pm-code { font-family: monospace; font-weight: 700; color: #000; }
+          .pm-val { flex-direction: column; align-items: center; gap: 1px; }
+          .pm-idx { justify-content: center; min-width: 20px; font-weight: 700; color: #64748B; }
+
+          /* status — colored text so Active/Inactive stands out */
+          .pm-status { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; }
+          .pm-status.on  { color:#059669; }
+          .pm-status.off { color:#DC2626; }
+
+          /* status toggle button — Discontinue (active) / Continue (inactive) */
+          .pm-compact td .pm-toggle {
+            display:inline-flex; align-items:center; gap:5px; cursor:pointer;
+            padding:5px 12px; border-radius:7px; font-size:11.5px !important; font-weight:800 !important;
+            font-family: Arial, Helvetica, sans-serif !important; border:1px solid;
+          }
+          .pm-compact td .pm-toggle.on  { background:#FEF2F2 !important; color:#DC2626 !important; border-color:#FCA5A5 !important; }
+          .pm-compact td .pm-toggle.off { background:#ECFDF5 !important; color:#059669 !important; border-color:#6EE7B7 !important; }
+          .pm-compact td .pm-toggle.on *,  .pm-compact td .pm-toggle.on svg  { color:#DC2626 !important; }
+          .pm-compact td .pm-toggle.off *, .pm-compact td .pm-toggle.off svg { color:#059669 !important; }
+          .pm-compact td .pm-toggle:disabled { opacity:.6; cursor:default; }
+
+          /* smaller row checkboxes */
+          .pm-compact td input[type="checkbox"],
+          .pm-compact thead th input[type="checkbox"] { width: 13px; height: 13px; cursor: pointer; }
+        `}</style>
+
+        {(() => {
+          // Each field is its own column, rendered in the user-chosen order.
+          const colCount = 2 + columnOrder.length + 1 // checkbox + # + chosen cols + actions
+          return (
+        <div className="table-wrap pm-compact">
           <table>
             <thead>
               <tr>
@@ -3104,20 +3392,28 @@ export default function ProductManagement({
                   />
                 </th>
                 <th>#</th>
-                <th>Product</th>
-                <th>Owner / Added By</th>
-                <th>Brand / Category</th>
-                <th>Specifications</th>
-                <th style={{ textAlign:'center' }}>Packing</th>
-                <th style={{ textAlign:'center' }}>Unit / GST</th>
-                <th className="col-right">Pricing</th>
-                <th>Status</th>
+                {columnOrder.map(key => (
+                  <th key={key} className={COL_ALIGN[key] === 'right' ? 'col-right' : undefined}
+                      style={{
+                        ...(COL_ALIGN[key] === 'center' ? { textAlign:'center' } : {}),
+                        ...(colWidths[key] ? { width: colWidths[key], minWidth: colWidths[key], maxWidth: colWidths[key] } : {}),
+                        position:'relative',
+                      }}>
+                    {COL_LABEL[key]}
+                    {/* drag handle to resize this column */}
+                    <span
+                      onMouseDown={(e) => startColResize(key, e)}
+                      title="Drag to resize column"
+                      style={{ position:'absolute', top:0, right:0, width:7, height:'100%', cursor:'col-resize', zIndex:3 }}
+                    />
+                  </th>
+                ))}
                 <th className="col-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {productTableLoading && (
-                <tr><td colSpan={11} style={{ textAlign:'center', padding:32 }}>
+                <tr><td colSpan={colCount} style={{ textAlign:'center', padding:32 }}>
                   <div className="spinner"/>
                 </td></tr>
               )}
@@ -3130,14 +3426,18 @@ export default function ProductManagement({
                 const canManage = canManageProduct(p)
                 const addedBy   = creatorTypeOf(p)
                 const creatorName = String(p.created_by?.name || '').trim()
-                const specs = [
-                  p.size ? `${p.size.toUpperCase()} MM` : null,
-                  p.finish,
-                  p.tile_type,
-                  p.grade,
-                ].filter(Boolean)
+                const brandName = p.brand_name || p.brand_id?.name || ''
+                const catName   = p.category_name || p.category_id?.name || ''
+                const subName   = p.sub_category_name || p.sub_category_id?.name || ''
+                // Compact size like 600x1200x9MM (no spaces, lowercase x, MM suffix)
+                const sizeVal = p.size
+                  ? String(p.size).trim().replace(/\s+/g, '').replace(/[×xX*]/g, 'x').replace(/mm$/i, '').replace(/[^0-9x.]/gi, '').replace(/x+$/,'') + 'MM'
+                  : ''
+                const packing   = [p.pcs_per_box ? `${p.pcs_per_box} pcs` : null, p.sqft_per_box ? `${parseFloat(p.sqft_per_box).toFixed(2)} sqft` : null].filter(Boolean).join(' · ')
+                const dash = <span style={{ color:'var(--text-light)', fontSize:12 }}>—</span>
+                const boxOr = (val) => val ? <span className="pm-box">{val}</span> : dash
                 return (
-                  <tr key={id} style={{ background: p.is_active === false ? '#FECACA' : selectedIds.has(id) ? 'var(--primary-light, #EFF6FF)' : undefined }}>
+                  <tr key={id} className={p.is_active !== false ? 'pm-on' : 'pm-off'} style={{ height: rowHeight, background: selectedIds.has(id) ? '#FFF4EC' : undefined }}>
                     <td>
                       <input
                         type="checkbox"
@@ -3152,125 +3452,85 @@ export default function ProductManagement({
                         }}
                       />
                     </td>
-                    <td style={{ color:'var(--text-muted)', fontSize:12 }}>{(safePage - 1) * PAGE_SIZE + i + 1}</td>
+                    <td><span className="pm-idx">{(safePage - 1) * PAGE_SIZE + i + 1}</span></td>
 
-                    {/* Product — thumbnail + name + code */}
-                    <td>
-                      <div style={{ display:'flex', alignItems:'center', gap:10, minWidth:0 }}>
-                        {thumb
-                          ? <img src={imgUrl(thumb)} alt="" style={{ width:42, height:42, borderRadius:8, objectFit:'cover', border:'1px solid var(--border)', flexShrink:0 }}/>
-                          : <div style={{ width:42, height:42, borderRadius:8, background:'var(--bg)', border:'1px solid var(--border)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}>
-                              <Package size={16} style={{ color:'var(--text-light)' }}/>
-                            </div>
+                    {/* Columns rendered in the user-chosen order */}
+                    {columnOrder.map(key => {
+                      const align = COL_ALIGN[key]
+                      const tdProps = {
+                        key,
+                        className: align === 'right' ? 'col-right' : undefined,
+                        style: {
+                          ...(align === 'center' ? { textAlign:'center' } : {}),
+                          ...(colWidths[key] ? { width: colWidths[key], minWidth: colWidths[key], maxWidth: colWidths[key] } : {}),
+                        },
+                      }
+                      let content
+                      switch (key) {
+                        case 'image':
+                          content = thumb
+                            ? <img className="pm-thumb" src={imgUrl(thumb)} alt=""/>
+                            : <div className="pm-thumb" style={{ background:'var(--bg)', display:'flex', alignItems:'center', justifyContent:'center' }}><Package size={14} style={{ color:'var(--text-light)' }}/></div>
+                          break
+                        case 'code':   content = <span className="pm-code">{p.code || '—'}</span>; break
+                        case 'name':   content = <span className="pm-name">{p.name || '—'}</span>; break
+                        case 'owner':  content = <span className="pm-box" style={{ maxWidth:150, overflow:'hidden', textOverflow:'ellipsis', display:'inline-block' }} title={owner?.name || 'Own company'}>{owner?.name || 'Own company'}</span>; break
+                        case 'ownerCode':  content = boxOr(owner?.company_code); break
+                        case 'ownerType':  content = boxOr(owner?.biz_type); break
+                        case 'addedBy':    content = boxOr(creatorName || (addedBy !== 'Unknown' ? addedBy : '')); break
+                        case 'brand':      content = boxOr(brandName); break
+                        case 'category':   content = boxOr(subName ? `${catName} › ${subName}` : catName); break
+                        case 'collection': content = boxOr(p.collection); break
+                        case 'size':
+                          content = sizeVal
+                            ? <span className="pm-box">{sizeVal.split('x').map((part, pi, arr) => (
+                                <span key={pi}>{part}{pi < arr.length - 1 && <span className="pm-x">x</span>}</span>
+                              ))}</span>
+                            : dash
+                          break
+                        case 'finish':     content = boxOr(p.finish); break
+                        case 'surface':    content = boxOr(p.surface); break
+                        case 'thickness':  content = boxOr(p.thickness); break
+                        case 'tileType':   content = boxOr(p.tile_type); break
+                        case 'grade':      content = boxOr(p.grade); break
+                        case 'packing':    content = boxOr(packing); break
+                        case 'unit':       content = boxOr(p.unit); break
+                        case 'gst':        content = boxOr(p.gst_percent != null ? `${p.gst_percent}%` : ''); break
+                        case 'hsn':        content = boxOr(p.hsn_code); break
+                        case 'mrp':        content = fmtP(p.mrp) !== '—' ? <span className="pm-box">{fmtP(p.mrp)}</span> : dash; break
+                        case 'purchase':   content = fmtP(p.purchase_price || p.purchase_rate) !== '—' ? <span className="pm-box">{fmtP(p.purchase_price || p.purchase_rate)}</span> : dash; break
+                        case 'retail':     content = fmtP(p.retail_rate) !== '—' ? <span className="pm-box">{fmtP(p.retail_rate)}</span> : dash; break
+                        case 'wholesale':  content = fmtP(p.wholesale_rate) !== '—' ? <span className="pm-box">{fmtP(p.wholesale_rate)}</span> : dash; break
+                        case 'status': {
+                          const active = p.is_active !== false
+                          const canToggle = mode !== 'external' && mayEdit && canManageProduct(p)
+                          content = canToggle ? (
+                            <button
+                              type="button"
+                              className={`pm-toggle ${active ? 'on' : 'off'}`}
+                              disabled={saving}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                if (active) { if (window.confirm(`Discontinue "${p.name}"? It will be marked Inactive.`)) handleDiscontinue(p) }
+                                else        { if (window.confirm(`Continue "${p.name}"? It will be marked Active.`)) handleContinue(p) }
+                              }}
+                              title={active ? 'Click to Discontinue' : 'Click to Continue'}
+                            >
+                              {active ? <Ban size={12}/> : <CheckCircle size={12}/>}
+                              {active ? 'Discontinue' : 'Continue'}
+                            </button>
+                          ) : (
+                            <span className={`pm-status ${active ? 'on' : 'off'}`}>
+                              {active ? <CheckCircle size={11}/> : <XCircle size={11}/>}
+                              {active ? 'Active' : 'Inactive'}
+                            </span>
+                          )
+                          break
                         }
-                        <div style={{ minWidth:0 }}>
-                          <div style={{ fontWeight:700, fontSize:13, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', maxWidth:220 }}>{p.name}</div>
-                          <div style={{ display:'flex', alignItems:'center', gap:6, marginTop:2 }}>
-                            <span style={{ fontFamily:'monospace', fontSize:11, fontWeight:800, color:'var(--primary)' }}>{p.code || '—'}</span>
-                            {p.collection && <span style={{ fontSize:11, color:'var(--text-muted)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', maxWidth:120 }}>· {p.collection}</span>}
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-
-                    {/* Owning company and immutable creator attribution */}
-                    <td style={{ whiteSpace:'nowrap' }}>
-                      <div>
-                        <div style={{ fontSize:12.5, fontWeight:700, color:'var(--text)' }}>
-                          {owner?.name || 'Own company'}
-                        </div>
-                        {owner && (
-                          <div style={{ fontSize:11, color:'var(--text-muted)', marginTop:2 }}>
-                            {[owner.company_code, owner.biz_type ? `Owner: ${owner.biz_type}` : ''].filter(Boolean).join(' · ')}
-                          </div>
-                        )}
-                        <span style={{
-                          display:'inline-block', marginTop:4, fontSize:9, fontWeight:800,
-                          color: addedBy === 'Admin' ? '#1D4ED8' : addedBy === 'Retailer' ? '#047857' : addedBy === 'Wholesaler' ? '#7C3AED' : '#475569',
-                          background: addedBy === 'Admin' ? '#DBEAFE' : addedBy === 'Retailer' ? '#D1FAE5' : addedBy === 'Wholesaler' ? '#EDE9FE' : '#E2E8F0',
-                          borderRadius:4, padding:'2px 6px',
-                        }}>ADDED BY {addedBy.toUpperCase()}</span>
-                        {creatorName && (
-                          <div style={{ fontSize:10.5, color:'var(--text-muted)', marginTop:3 }} title={p.created_by?.role || ''}>
-                            {creatorName}
-                          </div>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Brand / Category */}
-                    {(() => {
-                      const brandName = p.brand_name || p.brand_id?.name || '—'
-                      const catName   = p.category_name || p.category_id?.name || '—'
-                      const subName   = p.sub_category_name || p.sub_category_id?.name || ''
-                      return (
-                        <td style={{ whiteSpace:'nowrap' }}>
-                          <div style={{ fontSize:12.5, fontWeight:600, color:'var(--text)' }}>{brandName}</div>
-                          <div style={{ fontSize:11.5, color:'var(--text-muted)', marginTop:2 }}>
-                            {catName}{subName ? ` › ${subName}` : ''}
-                          </div>
-                        </td>
-                      )
-                    })()}
-
-                    {/* Specifications — chips */}
-                    <td>
-                      {specs.length ? (
-                        <div style={{ display:'flex', flexWrap:'wrap', gap:4, maxWidth:230 }}>
-                          {specs.map((s, k) => (
-                            <span key={k} style={{
-                              fontSize:11, fontWeight:600, color:'var(--text-muted)',
-                              background:'var(--bg)', border:'1px solid var(--border)',
-                              borderRadius:6, padding:'2px 8px', whiteSpace:'nowrap',
-                            }}>{s}</span>
-                          ))}
-                        </div>
-                      ) : <span style={{ color:'var(--text-light)', fontSize:12 }}>—</span>}
-                    </td>
-
-                    {/* Packing */}
-                    <td style={{ textAlign:'center', whiteSpace:'nowrap' }}>
-                      {(p.pcs_per_box || p.sqft_per_box) ? (
-                        <div>
-                          {p.pcs_per_box ? <div style={{ fontSize:12, fontWeight:600 }}>{p.pcs_per_box} pcs</div> : null}
-                          {p.sqft_per_box ? <div style={{ fontSize:11, color:'var(--text-muted)' }}>{parseFloat(p.sqft_per_box).toFixed(2)} sqft</div> : null}
-                        </div>
-                      ) : <span style={{ fontSize:12, color:'var(--text-light)' }}>—</span>}
-                    </td>
-
-                    {/* Unit / GST */}
-                    <td style={{ textAlign:'center', whiteSpace:'nowrap' }}>
-                      <div style={{ fontSize:12, fontWeight:600 }}>{p.unit || '—'}</div>
-                      {p.gst_percent != null && (
-                        <div style={{ fontSize:11, color:'var(--text-muted)' }}>GST {p.gst_percent}%</div>
-                      )}
-                    </td>
-
-                    {/* Pricing — MRP + retail/dealer */}
-                    <td className="col-right" style={{ whiteSpace:'nowrap' }}>
-                      {fmtP(p.mrp) && (
-                        <div style={{ fontSize:13, fontWeight:800, color:'#FD5C02' }}>{fmtP(p.mrp)}</div>
-                      )}
-                      {fmtP(p.purchase_price || p.purchase_rate) && (
-                        <div style={{ fontSize:11, color:'var(--text-muted)', marginTop:2 }}>
-                          Purchase: {fmtP(p.purchase_price || p.purchase_rate)}
-                        </div>
-                      )}
-                    </td>
-
-                    {/* Status */}
-                    <td>
-                      <span style={{
-                        display:'inline-flex', alignItems:'center', gap:4,
-                        fontSize:11, fontWeight:600, padding:'3px 9px', borderRadius:20,
-                        background: p.is_active !== false ? '#ECFDF5' : '#FEF2F2',
-                        color:      p.is_active !== false ? '#059669' : '#DC2626',
-                        border:     `1px solid ${p.is_active !== false ? '#A7F3D0' : '#FECACA'}`,
-                      }}>
-                        {p.is_active !== false ? <CheckCircle size={10}/> : <XCircle size={10}/>}
-                        {p.is_active !== false ? 'Active' : 'Inactive'}
-                      </span>
-                    </td>
+                        default:           content = dash
+                      }
+                      return <td {...tdProps}>{content}</td>
+                    })}
 
                     {/* Actions */}
                     <td className="col-right">
@@ -3327,7 +3587,7 @@ export default function ProductManagement({
 
               {!productTableLoading && filtered.length === 0 && (
                 <tr>
-                  <td colSpan={10}>
+                  <td colSpan={colCount}>
                     <div className="table-empty">
                       <div className="table-empty-icon"><Package style={{ width:20 }}/></div>
                       <div style={{ fontWeight:600, color:'var(--text)' }}>No products found</div>
@@ -3349,6 +3609,8 @@ export default function ProductManagement({
             </tbody>
           </table>
         </div>
+          )
+        })()}
 
         {/* ── Bulk selection floating bar ──────────────────────────── */}
         {selectedIds.size > 0 && (

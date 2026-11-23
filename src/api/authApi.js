@@ -39,6 +39,16 @@ export const authApi = {
     }).then(r => r.data)
   },
 
+  // ── Company web-app login (mobile + demo OTP) ─────────────
+  // Step 1: request a fresh OTP for a registered company mobile.
+  // Response data includes { sent, demo_otp, company_name }.
+  companyLoginSendOtp: (mobile) =>
+    api.post('/auth/company-login/send-otp', { mobile }).then(r => r.data),
+
+  // Step 2: verify the OTP → returns { token, user }.
+  companyLoginVerifyOtp: (mobile, otp) =>
+    api.post('/auth/company-login/verify-otp', { mobile, otp }).then(r => r.data),
+
   // ── Get logged-in user profile ────────────────────────────
   me: () =>
     api.get('/auth/me').then(r => r.data),

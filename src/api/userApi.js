@@ -6,6 +6,14 @@
 import api from './index'
 
 export const userApi = {
+  // Admin-only directory of registered people eligible for web page access.
+  accessCandidates: () =>
+    api.get('/users/access-candidates').then(r => r.data),
+
+  // Save an individual person's sidebar page access.
+  updateAccess: (id, permissions) =>
+    api.patch(`/users/${id}/access`, { permissions }).then(r => r.data),
+
   // ── List users (filter by role, is_active, page, limit) ──
   list: (params = {}) =>
     api.get('/users', { params }).then(r => r.data),

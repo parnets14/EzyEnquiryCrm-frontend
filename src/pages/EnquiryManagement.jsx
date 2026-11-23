@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { enquiryApi } from '../api'
+import ShowroomEnquiries from './ShowroomEnquiries'
 import { enquirySeen } from '../utils/enquirySeen'
 import { Plus, Search, Eye, ArrowRight, ArrowRightLeft, MessageCircle, CheckCircle, X, LayoutList, Sparkles, ScanEye, Reply, Handshake, BadgeCheck, Ban, Package, Trash2, Edit2, Send, DollarSign, Box, Truck, FileText, Clock, CheckCircle2, MapPin, Phone, Mail, Calendar } from 'lucide-react'
 
@@ -200,7 +201,7 @@ const WHOLESALER_ROLES = ['Wholesaler', 'Manager', 'Company Owner', 'Super Admin
 const RETAILER_ROLES   = ['Retailer']
 
 export default function EnquiryManagement({
-  enquiries = [], inventory = [], orders = [], branches = [],
+  enquiries = [], inventory = [], orders = [], products = [], customers = [], branches = [],
   addEnquiry, updateEnquiry, deleteEnquiry, convertEnquiryToOrder,
 }) {
   const { user } = useAuth()
@@ -210,6 +211,7 @@ export default function EnquiryManagement({
 
   const branchNames = branches.map(b => b.name || b).filter(Boolean)
   const [search,        setSearch]       = useState('')
+  const [showroomMode,  setShowroomMode] = useState(false)
   const [statusFilter,  setStatusFilter] = useState('All')
   // 'received' = addressed TO this company (we owe a reply)
   // 'sent'     = raised BY this company (we are waiting on answers)
@@ -602,11 +604,26 @@ export default function EnquiryManagement({
     )
   }
 
+  if (showroomMode) return (
+    <>
+      <div className="breadcrumb"><span>Marketplace</span><span className="breadcrumb-sep">›</span><span className="breadcrumb-active">Showroom Sales</span></div>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        <button className="btn btn-outline" onClick={() => setShowroomMode(false)}>Marketplace Enquiries</button>
+        <button className="btn btn-primary" type="button">Showroom Sales Workflow</button>
+      </div>
+      <ShowroomEnquiries products={products} customers={customers} />
+    </>
+  )
+
   return (
     <>
       <div className="breadcrumb">
         <span>Marketplace</span><span className="breadcrumb-sep">›</span>
         <span className="breadcrumb-active">Enquiry Management</span>
+      </div>
+
+      <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '-4px 0 14px' }}>
+        <button className="btn btn-outline" onClick={() => setShowroomMode(true)}>Showroom Sales Workflow</button>
       </div>
 
       {/* Toast */}

@@ -12,18 +12,21 @@ import {
   Gem, Layers, Box, Grid3x3, Plus, Search, Copy, Save, ArrowLeft,
   Trash2, Eye, Pencil, Share2, Download, Printer, X, Calculator, Calendar,
   FileText, ReceiptText, Send, CheckCircle, Package, ShoppingCart, Tag, ImagePlus,
-  Users, UserCircle, Phone, MapPin, ChevronRight, AlertCircle, Lock,
+  Users, UserCircle, UserPlus, Phone, MapPin, ChevronRight, ChevronDown, Lock,
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { stoneApi } from '../api/stoneApi'
 import {
-  AREA_SYMBOL, unitLabel, rowArea, sumArea, fmtArea, allUnits, addCustomUnit,
+  AREA_SYMBOL, unitLabel, rowArea, sumArea, fmtArea, allUnits, addCustomUnit, convertLength,
 } from '../config/stoneUnits'
 import { companyApi } from '../api/companyApi'
+import { staffManagementApi } from '../api/staffManagementApi'
 import api from '../api'
 import { useErp } from '../context/ErpContext'
 import { productApi } from '../api/productApi'
 import { StoneInvoiceModal } from './InvoiceManagement'
+import PurchaseDetails from '../components/PurchaseDetails'
+import { calcPurchase } from '../config/purchaseCalc'
 
 // ── Brand palette ────────────────────────────────────────────────────────────
 const ORANGE = '#F26522'
@@ -57,6 +60,146 @@ const th  = { padding: '11px 12px', textAlign: 'center', fontWeight: 700, border
 const td  = { padding: '9px 12px',  textAlign: 'center', color: '#1E2D4A', borderBottom: '1px solid #F1F5F9', borderRight: '1px solid #F1F5F9' }
 
 const todayISO = () => new Date().toISOString().slice(0, 10)
+// Mobile number: digits only, max 10 (strips spaces, +91 typed as "+", etc.)
+const onlyMobile = (v) => String(v || '').replace(/\D/g, '').slice(0, 10)
+// For numbers saved earlier (e.g. "+91 98765 43210") keep the last 10 digits
+const normalizeMobile = (v) => String(v || '').replace(/\D/g, '').slice(-10)
+
+// Saved suppliers (remembered for the dropdown next time)
+// Shape: { name, phone, address, city }  — old entries were plain strings.
+const SUPPLIERS_KEY = 'stone_calc_suppliers'
+const CUSTOMERS_KEY = 'stone_calc_customers'   // same shape, used on the Sales side
+const loadSuppliers = (key = SUPPLIERS_KEY) => {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) || '[]')
+    if (!Array.isArray(v)) return []
+    return v
+      .map(s => typeof s === 'string' ? { name: s, phone: '', address: '', city: '' } : s)
+      .filter(s => s && s.name)
+  } catch { return [] }
+}
+const saveSupplier = (input, key = SUPPLIERS_KEY) => {
+  const s = typeof input === 'string' ? { name: input } : (input || {})
+  const n = (s.name || '').trim()
+  if (!n) return
+  const list = loadSuppliers(key)
+  const i = list.findIndex(x => x.name.toLowerCase() === n.toLowerCase())
+  const prev = i >= 0 ? list[i] : {}
+  // keep existing details unless new non-empty values are given
+  const merged = {
+    name: n,
+    phone:   (s.phone   || '').trim() || prev.phone   || '',
+    address: (s.address || '').trim() || prev.address || '',
+    city:    (s.city    || '').trim() || prev.city    || '',
+  }
+  if (i >= 0) list[i] = merged; else list.push(merged)
+  list.sort((a, b) => a.name.localeCompare(b.name))
+  try { localStorage.setItem(key, JSON.stringify(list)) } catch { /* ignore */ }
+}
+
+// Searchable dropdown — pick a saved supplier/customer or type a new name
+function SupplierCombo({ value, onChange, onPick, placeholder = 'Select or type supplier name', storageKey = SUPPLIERS_KEY, noun = 'supplier', autoFocus = false }) {
+  const [open, setOpen]   = useState(false)
+  const [hover, setHover] = useState(-1)
+  const [list, setList]   = useState(() => loadSuppliers(storageKey))
+  const boxRef = useRef(null)
+
+  useEffect(() => {
+    const close = (e) => { if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false) }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [])
+
+  const q = (value || '').trim().toLowerCase()
+  const matches = list.filter(s => !q || s.name.toLowerCase().includes(q) || (s.phone || '').includes(q))
+  const exact = list.some(s => s.name.toLowerCase() === q)
+
+  const pick = (s) => { onChange(s.name); onPick?.(s); setOpen(false); setHover(-1) }
+  const remove = (e, s) => {
+    e.stopPropagation()
+    const next = list.filter(x => x.name !== s.name)
+    try { localStorage.setItem(storageKey, JSON.stringify(next)) } catch { /* ignore */ }
+    setList(next)
+  }
+
+  const onKey = (e) => {
+    if (!open && (e.key === 'ArrowDown' || e.key === 'Enter')) { setOpen(true); return }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setHover(h => Math.min(matches.length - 1, h + 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHover(h => Math.max(0, h - 1)) }
+    else if (e.key === 'Enter' && hover >= 0 && matches[hover]) { e.preventDefault(); pick(matches[hover]) }
+    else if (e.key === 'Escape') setOpen(false)
+  }
+
+  return (
+    <div ref={boxRef} style={{ position: 'relative' }}>
+      <Search size={15} color="#94A3B8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+      <input
+        style={{ ...inputStyle, paddingLeft: 34, paddingRight: 34, borderColor: open ? ORANGE : '#E2E8F0', background: open ? '#fff' : inputStyle.background }}
+        value={value}
+        onChange={e => { onChange(e.target.value); setOpen(true); setHover(-1) }}
+        onFocus={() => { setList(loadSuppliers(storageKey)); setOpen(true) }}
+        onKeyDown={onKey}
+        placeholder={placeholder}
+        autoFocus={autoFocus}
+        autoComplete="off"
+        role="combobox"
+        aria-expanded={open}
+        aria-autocomplete="list"
+      />
+      <button type="button" tabIndex={-1} aria-label="Toggle supplier list"
+        onMouseDown={e => { e.preventDefault(); setOpen(o => !o) }}
+        style={{ position: 'absolute', right: 8, top: '50%', transform: `translateY(-50%) rotate(${open ? 180 : 0}deg)`, transition: 'transform .15s', border: 'none', background: 'none', cursor: 'pointer', color: '#94A3B8', display: 'flex', padding: 4 }}>
+        <ChevronDown size={16} />
+      </button>
+
+      {open && (
+        <div role="listbox" style={{
+          position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 50,
+          background: '#fff', border: '1px solid #E2E8F0', borderRadius: 12,
+          boxShadow: '0 12px 32px rgba(30,45,74,.16)', maxHeight: 240, overflowY: 'auto', padding: 6,
+        }}>
+          {matches.length === 0 && !q && (
+            <div style={{ padding: '14px 12px', fontSize: 13, color: '#94A3B8', textAlign: 'center' }}>
+              No saved {noun}s yet. Type a name to add one.
+            </div>
+          )}
+          {matches.map((s, i) => (
+            <div key={s.name} role="option" aria-selected={hover === i}
+              onMouseDown={e => { e.preventDefault(); pick(s) }}
+              onMouseEnter={() => setHover(i)}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 10, padding: '9px 10px', borderRadius: 8, cursor: 'pointer',
+                background: hover === i ? '#FFF3EC' : 'transparent',
+              }}>
+              <div style={{ width: 32, height: 32, borderRadius: '50%', background: hover === i ? ORANGE : '#F1F5F9', color: hover === i ? '#fff' : NAVY, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 13, flexShrink: 0 }}>
+                {s.name.charAt(0).toUpperCase()}
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 700, color: NAVY, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{s.name}</div>
+                {(s.phone || s.city) && (
+                  <div style={{ fontSize: 12, color: '#64748B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {[s.phone, s.city].filter(Boolean).join(' · ')}
+                  </div>
+                )}
+              </div>
+              <button type="button" title="Remove from list" aria-label={`Remove ${s.name}`}
+                onMouseDown={e => { e.preventDefault(); remove(e, s) }}
+                style={{ border: 'none', background: 'none', color: '#CBD5E1', cursor: 'pointer', padding: 4, display: 'flex' }}>
+                <X size={14} />
+              </button>
+            </div>
+          ))}
+          {q && !exact && (
+            <div onMouseDown={e => { e.preventDefault(); setOpen(false) }}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 10px', borderRadius: 8, cursor: 'pointer', color: ORANGE, fontSize: 13, fontWeight: 700, borderTop: matches.length ? '1px solid #F1F5F9' : 'none', marginTop: matches.length ? 4 : 0 }}>
+              <Plus size={14} /> Add new {noun} "{value.trim()}"
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
 const fmtDate  = (iso) => {
   if (!iso) return ''
   const d = new Date(iso)
@@ -69,8 +212,6 @@ const btnBase    = { display: 'inline-flex', alignItems: 'center', gap: 7, paddi
 const btnPrimary = { ...btnBase, background: 'linear-gradient(135deg,#F26522,#FF8A4C)', color: '#fff', boxShadow: '0 4px 14px rgba(242,101,34,0.3)' }
 const btnTeal    = { ...btnBase, background: NAVY, color: '#fff' }
 const btnGhost   = { ...btnBase, background: '#F1F5F9', color: '#64748B', border: '1.5px solid #E2E8F0' }
-const btnGreen   = { ...btnBase, background: '#ECFDF5', color: GREEN, border: '1.5px solid #A7F3D0' }
-const btnRed     = { ...btnBase, background: '#FEF2F2', color: RED,   border: '1.5px solid #FECACA' }
 const closeBtn   = { width: 34, height: 34, borderRadius: 8, border: '1px solid #E2E8F0', background: '#fff', color: '#64748B', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }
 
 // ── localStorage key for sold items ─────────────────────────────────────────
@@ -227,6 +368,11 @@ function HomeView({ sheets, search, setSearch, onOpenPurchase, onOpenSales, onVi
   // purchase only: show new-sheet config modal
   const [showPurchaseConfig, setShowPurchaseConfig] = useState(false)
 
+  // Sales mode shows only sales sheets; Purchase mode shows only purchase sheets
+  const visibleSheets = mode
+    ? sheets.filter(s => (s.sheetType === 'sales' ? 'sales' : 'purchase') === mode)
+    : sheets
+
   const handleMaterialPick = (matKey) => {
     setMaterial(matKey)
     if (mode === 'purchase') setShowPurchaseConfig(true)
@@ -238,10 +384,23 @@ function HomeView({ sheets, search, setSearch, onOpenPurchase, onOpenSales, onVi
     onOpenPurchase(sheet)
   }
 
-  const handleCustomerDone = (customer) => {
+  const handleCustomerDone = (customer, selected = []) => {
     setShowCustomerForm(false)
-    // Create a blank sheet for the chosen material to open as sales sheet
     const meta = materialMeta(material)
+    // Units come from the first picked block; other blocks are converted to match
+    const inputUnit  = selected[0]?.inputUnit  || 'inch'
+    const outputUnit = selected[0]?.outputUnit || 'feet'
+    const conv = (v, from) => {
+      if (v === '' || v == null || from === inputUnit) return v
+      return String(+convertLength(v, from, inputUnit).toFixed(3))
+    }
+    const rows = selected.map(s => ({
+      length: conv(s.length, s.inputUnit), width: conv(s.width, s.inputUnit),
+      pieces: s.pieces, blockNo: s.blockNo, thickness: s.thickness,
+      salesRate: s.salesRate || '', remarks: '',
+      slabNo: s.srcRow != null ? String(s.srcRow + 1) : '',
+      srcSheetId: s.srcSheetId, srcRow: s.srcRow,
+    }))
     const sheet = {
       id: null,
       product: material,
@@ -250,9 +409,10 @@ function HomeView({ sheets, search, setSearch, onOpenPurchase, onOpenSales, onVi
       party: customer.name,
       date: todayISO(),
       sheetType: 'sales',
-      inputUnit: 'inch',
-      outputUnit: 'feet',
-      rows: [],
+      inputUnit,
+      outputUnit,
+      rows,
+      gstAmount: '',
       total: 0,
     }
     onOpenSales(sheet, customer)
@@ -362,20 +522,26 @@ function HomeView({ sheets, search, setSearch, onOpenPurchase, onOpenSales, onVi
       {/* My Sheets list */}
       <div className="card" style={{ padding: '18px 20px', marginTop: 26 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
-          <div style={{ fontSize: 15, fontWeight: 800, color: '#1E2D4A' }}>My Sheets</div>
+          <div style={{ fontSize: 15, fontWeight: 800, color: '#1E2D4A' }}>
+            {mode === 'sales' ? 'My Sales Sheets' : mode === 'purchase' ? 'My Purchase Sheets' : 'My Sheets'}
+          </div>
           <div style={{ position: 'relative', flex: 1, maxWidth: 320 }}>
             <Search size={15} color="#94A3B8" style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)' }} />
             <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search customer or material…" style={{ ...inputStyle, paddingLeft: 34 }} />
           </div>
         </div>
-        {sheets.length === 0 ? (
+        {visibleSheets.length === 0 ? (
           <div style={{ padding: '40px 0', textAlign: 'center', color: '#CBD5E1' }}>
             <Calculator size={42} style={{ opacity: .3, marginBottom: 10 }} />
-            <div style={{ fontSize: 14 }}>No sheets yet — choose Purchase or Sales above to start</div>
+            <div style={{ fontSize: 14 }}>
+              {mode === 'sales' ? 'No sales sheets yet — choose a material above to start a sale'
+                : mode === 'purchase' ? 'No purchase sheets yet — choose a material above to start a purchase'
+                : 'No sheets yet — choose Purchase or Sales above to start'}
+            </div>
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {sheets.map((s, i) => {
+            {visibleSheets.map((s, i) => {
               const meta = materialMeta(s.product)
               const isSales = s.sheetType === 'sales'
               const soldSet = s.id ? getSoldSet(s.id) : new Set()
@@ -396,6 +562,11 @@ function HomeView({ sheets, search, setSearch, onOpenPurchase, onOpenSales, onVi
                         {isSales ? 'SALES' : 'PURCHASE'}
                       </span>
                       {soldSet.size > 0 && <span style={{ fontSize: 10, color: GREEN, fontWeight: 700 }}>{soldSet.size} sold</span>}
+                      {s.assignedStaff?.name && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, padding: '1px 7px', borderRadius: 5, fontSize: 10, fontWeight: 700, background: '#ECFDF5', color: '#047857' }}>
+                          <UserCircle size={10} /> {s.assignedStaff.name}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -405,8 +576,7 @@ function HomeView({ sheets, search, setSearch, onOpenPurchase, onOpenSales, onVi
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-                    <IconBtn title="Quotation" color={ORANGE} onClick={() => onDoc('quotation', s)}><FileText  size={15} /></IconBtn>
-                    <IconBtn title="Invoice"   color={NAVY}   onClick={() => onDoc('invoice',   s)}><ReceiptText size={15} /></IconBtn>
+                    <IconBtn title="Download Excel" color={ORANGE} onClick={() => downloadSheetExcel(s)}><Download size={15} /></IconBtn>
                     <IconBtn title="View"      color="#2563EB" onClick={() => onView(s)}><Eye    size={15} /></IconBtn>
                     <IconBtn title="Edit"      color="#16A34A" onClick={() => onEdit(s)}><Pencil size={15} /></IconBtn>
                     <IconBtn title="Share"     color={TEAL}   onClick={() => onShare(s)}><Share2 size={15} /></IconBtn>
@@ -438,6 +608,94 @@ function HomeView({ sheets, search, setSearch, onOpenPurchase, onOpenSales, onVi
   )
 }
 
+// Download any saved sheet (purchase or sales) as an Excel file
+function downloadSheetExcel(s) {
+  const label = sheetLabel(s)
+  const inU = s.inputUnit || 'inch'
+  const outU = s.outputUnit || 'feet'
+  const sym = AREA_SYMBOL[outU]
+  const fileSafe = (t) => (t || 'sheet').replace(/[^\w-]+/g, '_')
+  let aoa, cols, sheetName, file
+
+  if (s.sheetType === 'sales') {
+    const cust = s.customerDetails || { name: s.party }
+    const aLbl = areaLabel(outU)
+    const rows = s.rows || []
+    const calc = rows.map(r => {
+      const area = Number(fmtArea(rowArea(r.length, r.width, inU, outU)))
+      const rate = parseFloat(r.salesRate) || 0
+      return { area, rate, amount: +(area * rate).toFixed(2) }
+    })
+    // Block-wise rows with a total under each block
+    const body = []
+    groupByBlock(rows).forEach(g => {
+      body.push([g.blockNo ? `Block ${g.blockNo}` : 'Other slabs'])
+      g.idxs.forEach((i, n) => {
+        const r = rows[i], c = calc[i]
+        body.push([n + 1, slabNoOf(r) ? `Slab ${slabNoOf(r)}` : '', r.length || '', r.width || '', c.area, c.rate || '', c.amount])
+      })
+      body.push(['', '', '', 'Block Total',
+        +g.idxs.reduce((a, i) => a + calc[i].area, 0).toFixed(2), '',
+        +g.idxs.reduce((a, i) => a + calc[i].amount, 0).toFixed(2)], [])
+    })
+    const sub = +calc.reduce((a, c) => a + c.amount, 0).toFixed(2)
+    const totArea = +calc.reduce((a, c) => a + c.area, 0).toFixed(2)
+    const legacyPct = rows.find(r => r.gstPct != null)?.gstPct
+    const gst = (s.gstAmount != null && s.gstAmount !== '') ? (parseFloat(s.gstAmount) || 0)
+      : +(sub * (Number(s.gstPct ?? legacyPct) || 0) / 100).toFixed(2)
+    const ld = parseFloat(s.loadingCharge) || 0, ul = parseFloat(s.unloadingCharge) || 0, tr = parseFloat(s.transportCharge) || 0
+    const ins = parseFloat(s.insuranceCharge) || 0
+    const pad = Array(5).fill('')
+    aoa = [
+      [`${label} — Sales Sheet`],
+      ['Customer', cust.name || ''], ['Phone', cust.phone || ''],
+      ['Address', [cust.address, cust.city].filter(Boolean).join(', ')], ['Date', fmtDate(s.date)], [],
+      ['No.', 'Slab No', `Length (${unitLabel(inU)})`, `Width (${unitLabel(inU)})`, `Area (${aLbl})`, 'Rate (₹)', 'Amount (₹)'],
+      ...body,
+      [...pad, `Total ${aLbl}`, totArea],
+      [...pad, 'Sub Total', sub],
+      [...pad, 'GST Amount', gst],
+      [...pad, 'Loading Charge', ld],
+      [...pad, 'Unloading Charge', ul],
+      [...pad, 'Transportation', tr],
+      [...pad, 'Insurance', ins],
+      [...pad, 'Final Total', +(sub + gst + ld + ul + tr + ins).toFixed(2)],
+    ]
+    cols = [8, 12, 14, 14, 14, 16, 16]
+    sheetName = 'Sales'
+    file = `sales_${fileSafe(cust.name)}_${s.date || ''}.xlsx`
+  } else {
+    const c = calcPurchase(s)
+    const pad = Array(c.qtyOn ? 4 : 3).fill('')
+    aoa = [
+      [`${label} — Purchase Sheet`],
+      ['Supplier', s.party || ''], ['Mobile', s.partyPhone || ''],
+      ['Address', [s.partyAddress, s.partyCity].filter(Boolean).join(', ')],
+      ['Name', s.name || ''], ['Date', fmtDate(s.date)],
+      ['Block No', c.blockNo], ['Thickness', c.thickness], ['Truck No', s.truckNumber || ''], [],
+      ['No.', `Length (${unitLabel(inU)})`, `Width (${unitLabel(inU)})`, ...(c.qtyOn ? ['Pieces'] : []), `Area (${sym})`, 'Rate (₹)', 'Amount (₹)', 'Remarks'],
+      ...c.rows.map(r => [r.no, r.length || '', r.width || '', ...(c.qtyOn ? [r.pieces] : []), r.totalArea, r.rate || '', r.amount, r.remarks]),
+      [],
+      [...pad, 'Sub Total', '', c.subTotal],
+      [...pad, 'GST Amount', '', c.gst],
+      [...pad, 'Loading Charge', '', c.loading],
+      [...pad, 'Unloading Charge', '', c.unloading],
+      [...pad, 'Transportation', '', c.transport],
+      [...pad, 'Insurance', '', c.insurance],
+      [...pad, 'Final Total', '', c.finalTotal],
+    ]
+    cols = c.qtyOn ? [6, 14, 14, 10, 14, 16, 16, 22] : [6, 14, 14, 14, 16, 16, 22]
+    sheetName = 'Purchase'
+    file = `purchase_${fileSafe(s.party)}_${fileSafe(s.name)}.xlsx`
+  }
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa)
+  ws['!cols'] = cols.map(w => ({ wch: w }))
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, sheetName)
+  XLSX.writeFile(wb, file)
+}
+
 function IconBtn({ title, color, onClick, children }) {
   return (
     <button title={title} onClick={onClick} style={{ width: 32, height: 32, borderRadius: 8, border: '1px solid #E2E8F0', background: '#fff', color, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -455,9 +713,14 @@ function PurchaseConfigModal({ material, onCancel, onCreate }) {
   const [customType, setCustomType] = useState('')
   const [name,  setName]  = useState('')
   const [party, setParty] = useState('')
+  const [partyPhone,   setPartyPhone]   = useState('')
+  const [partyAddress, setPartyAddress] = useState('')
+  const [partyCity,    setPartyCity]    = useState('')
   const [date,  setDate]  = useState(todayISO())
   const [truck, setTruck] = useState('')
   const [rows,  setRows]  = useState('1')
+  const [blockNo,   setBlockNo]   = useState('')
+  const [thickness, setThickness] = useState('')
   const [quantityOption, setQuantityOption] = useState(false)
   const [pricePerUnit, setPricePerUnit] = useState('')
   const [imageDataUrl, setImageDataUrl] = useState('')
@@ -469,22 +732,32 @@ function PurchaseConfigModal({ material, onCancel, onCreate }) {
     if (isCustom && !customType.trim()) return setErr('Sheet name is required')
     if (!isCustom && !name.trim())      return setErr(`${typeLabel} name is required`)
     if (!date)                          return setErr('Please choose a date')
-    if (!party.trim())                  return setErr('Party / supplier name is required')
+    if (!party.trim())                  return setErr('Supplier name is required')
+    if (!partyPhone)                    return setErr('Supplier mobile number is required')
+    if (partyPhone.length !== 10)       return setErr('Mobile number must be exactly 10 digits')
+    if (!partyAddress.trim())           return setErr('Supplier address is required')
     const n = Math.max(1, Math.min(200, parseInt(rows, 10) || 1))
+    saveSupplier({ name: party, phone: partyPhone, address: partyAddress, city: partyCity })
     onCreate({
       id: null,
       product: material,
       custom_type: isCustom ? customType.trim() : '',
       name: isCustom ? customType.trim() : name.trim(),
       party: party.trim(),
+      partyPhone: partyPhone.trim(),
+      partyAddress: partyAddress.trim(),
+      partyCity: partyCity.trim(),
       date,
       truckNumber: truck.trim(),
+      blockNo: blockNo.trim(),
+      thickness: thickness.trim(),
+      gstAmount: '', loadingCharge: '', unloadingCharge: '', transportCharge: '', insuranceCharge: '',
       quantityOption,
       imageDataUrl,
       sheetType: 'purchase',
       inputUnit: 'inch',
       outputUnit: 'feet',
-      rows: Array.from({ length: n }, () => ({ length: '', width: '', blockNo: '', thickness: '', pieces: '1', purchaseRate: pricePerUnit, remarks: '' })),
+      rows: Array.from({ length: n }, () => ({ length: '', width: '', pieces: '1', purchaseRate: pricePerUnit, remarks: '' })),
       total: 0,
     })
   }
@@ -504,9 +777,31 @@ function PurchaseConfigModal({ material, onCancel, onCreate }) {
             <input style={inputStyle} value={name} onChange={e => { setName(e.target.value); setErr('') }} placeholder={`e.g. Moon White`} autoFocus />
           </div>
         )}
-        <div>
-          <label style={lbl}>Supplier / Party Name <Req /></label>
-          <input style={inputStyle} value={party} onChange={e => { setParty(e.target.value); setErr('') }} placeholder="Enter supplier name" />
+        {/* Supplier details */}
+        <div style={{ border: '1px solid #E2E8F0', borderRadius: 12, padding: 14, background: '#FCFDFE', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ fontSize: 13, fontWeight: 800, color: NAVY, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Users size={15} color={ORANGE} /> Supplier Details
+          </div>
+          <div>
+            <label style={lbl}>Supplier / Party Name <Req /></label>
+            <SupplierCombo
+              value={party}
+              onChange={v => { setParty(v); setErr('') }}
+              onPick={s => { setPartyPhone(normalizeMobile(s.phone)); setPartyAddress(s.address || ''); setPartyCity(s.city || ''); setErr('') }}
+            />
+          </div>
+          <div>
+            <label style={lbl}><Phone size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />Mobile Number <Req /></label>
+            <input type="tel" inputMode="numeric" style={inputStyle} value={partyPhone} onChange={e => { setPartyPhone(onlyMobile(e.target.value)); setErr('') }} placeholder="10-digit mobile number" maxLength={10} />
+          </div>
+          <div>
+            <label style={lbl}><MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />Address <Req /></label>
+            <textarea style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} value={partyAddress} onChange={e => { setPartyAddress(e.target.value); setErr('') }} placeholder="Enter supplier address" />
+          </div>
+          <div>
+            <label style={lbl}>City <span style={{ fontWeight: 400, color: '#94A3B8' }}>(Optional)</span></label>
+            <input style={inputStyle} value={partyCity} onChange={e => setPartyCity(e.target.value)} placeholder="e.g. Bengaluru" />
+          </div>
         </div>
         <div>
           <label style={lbl}>Purchase Date <Req /></label>
@@ -538,6 +833,16 @@ function PurchaseConfigModal({ material, onCancel, onCreate }) {
           <label style={lbl}>Truck / Vehicle Number <span style={{ fontWeight: 400, color: '#94A3B8' }}>(Optional)</span></label>
           <input style={inputStyle} value={truck} onChange={e => setTruck(e.target.value)} placeholder="Enter vehicle number" />
         </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div>
+            <label style={lbl}>Block Number</label>
+            <input style={inputStyle} value={blockNo} onChange={e => setBlockNo(e.target.value)} placeholder="e.g. B-01" />
+          </div>
+          <div>
+            <label style={lbl}>Thickness</label>
+            <input style={inputStyle} value={thickness} onChange={e => setThickness(e.target.value)} placeholder="e.g. 18 mm" />
+          </div>
+        </div>
         <div>
           <label style={lbl}>Do you want quantity option?</label>
           <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
@@ -560,40 +865,438 @@ function PurchaseConfigModal({ material, onCancel, onCreate }) {
 // ════════════════════════════════════════════════════════════════════════════
 function CustomerDetailsModal({ material, onCancel, onConfirm }) {
   const meta = materialMeta(material)
+  // step 1: customer details · step 2: add blocks
+  const [step,    setStep]    = useState(1)
   const [name,    setName]    = useState('')
   const [phone,   setPhone]   = useState('')
   const [address, setAddress] = useState('')
   const [city,    setCity]    = useState('')
   const [err,     setErr]     = useState('')
 
-  const confirm = () => {
+  // ── Blocks (from saved purchase sheets) ───────────────────────────────────
+  const [showAllMaterials, setShowAllMaterials] = useState(false)
+  const allBlocks = useMemo(() => stoneApi.list().filter(s => s.sheetType === 'purchase' && (s.rows || []).length > 0), [])
+  const sameMaterial = allBlocks.filter(s => s.product === material)
+  const blocks = (showAllMaterials || sameMaterial.length === 0) ? allBlocks : sameMaterial
+  const [picks, setPicks]         = useState({})    // { [sheetId]: number[] }  selected slab indices
+  const [openBlock, setOpenBlock] = useState(null)  // purchase sheet whose slabs are shown
+  const [chooser, setChooser]     = useState(false) // "Add Block" list open
+  const [pickDims, setPickDims]   = useState({})    // { [sheetId]: { [slabIndex]: { length, width } } }
+  const [pickRates, setPickRates] = useState({})    // { [sheetId]: rate per ft² for all slabs of that block }
+
+  const pickedCount  = Object.values(picks).reduce((a, arr) => a + arr.length, 0)
+  const addedBlocks  = allBlocks.filter(s => (picks[s.id] || []).length > 0)
+  const blockLabel   = (s) => {
+    const b = s.blockNo || s.rows.find(r => r.blockNo)?.blockNo || ''
+    return b ? `Block ${b}` : (s.name || 'Block')
+  }
+  const availableOf  = (s) => {
+    const sold = getSoldSet(s.id)
+    return s.rows.length - [...sold].filter(i => i < s.rows.length).length
+  }
+  // Block search — block number first, also stone name / supplier
+  const [blockSearch, setBlockSearch] = useState('')
+  const bq = blockSearch.trim().toLowerCase()
+  const shownBlocks = blocks
+    .filter(s => availableOf(s) > 0)
+    .filter(s => {
+      if (!bq) return true
+      const b = (s.blockNo || s.rows.find(r => r.blockNo)?.blockNo || '').toLowerCase()
+      return b.includes(bq) || (s.name || '').toLowerCase().includes(bq) || (s.party || '').toLowerCase().includes(bq)
+    })
+
+  // Step 1 → save the customer (so it shows in the dropdown next time) and go to blocks
+  const addCustomer = () => {
     if (!name.trim()) return setErr('Customer name is required')
-    onConfirm({ name: name.trim(), phone: phone.trim(), address: address.trim(), city: city.trim() })
+    if (phone && phone.length !== 10) return setErr('Mobile number must be exactly 10 digits')
+    saveSupplier({ name, phone, address, city }, CUSTOMERS_KEY)
+    setErr('')
+    setStep(2)
+    if (pickedCount === 0) setChooser(true)
   }
 
+  const confirm = () => {
+    // Flatten picked slabs into sales rows. Length & width are the values the
+    // user typed in the slab picker (blank if not entered — editable in the Sales Sheet).
+    const selected = []
+    allBlocks.forEach(s => (picks[s.id] || []).slice().sort((a, b) => a - b).forEach(i => {
+      const r = s.rows[i]
+      const d = pickDims[s.id]?.[i] || {}
+      selected.push({
+        length: d.length ?? '', width: d.width ?? '',
+        salesRate: pickRates[s.id] || '',
+        purchaseLength: r.length, purchaseWidth: r.width,
+        pieces: s.quantityOption !== false ? (r.pieces || '1') : '1',
+        blockNo: s.blockNo || r.blockNo || '', thickness: s.thickness || r.thickness || '',
+        inputUnit: s.inputUnit || 'inch', outputUnit: s.outputUnit || 'feet',
+        srcSheetId: s.id, srcRow: i, srcName: s.name || '',
+      })
+    }))
+    onConfirm({ name: name.trim(), phone: phone.trim(), address: address.trim(), city: city.trim() }, selected)
+  }
+
+  const optional = <span style={{ fontWeight: 400, color: '#94A3B8' }}>(Optional)</span>
+
   return (
-    <Overlay onClose={onCancel}>
-      <ModalHeader icon={<UserCircle size={20} color={ORANGE} />} bg="#FFF3EC" title="Customer Details" sub={`Sales — ${meta.label}`} onClose={onCancel} />
-      <div style={{ padding: '16px 24px 20px', display: 'flex', flexDirection: 'column', gap: 13 }}>
-        <div>
-          <label style={lbl}><UserCircle size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />Customer Name <Req /></label>
-          <input style={inputStyle} value={name} onChange={e => { setName(e.target.value); setErr('') }} placeholder="Enter customer name" autoFocus />
-        </div>
-        <div>
-          <label style={lbl}><Phone size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />Phone Number <span style={{ fontWeight: 400, color: '#94A3B8' }}>(Optional)</span></label>
-          <input style={inputStyle} value={phone} onChange={e => setPhone(e.target.value)} placeholder="+91 98765 43210" />
-        </div>
-        <div>
-          <label style={lbl}><MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />City <span style={{ fontWeight: 400, color: '#94A3B8' }}>(Optional)</span></label>
-          <input style={inputStyle} value={city} onChange={e => setCity(e.target.value)} placeholder="e.g. Mumbai" />
-        </div>
-        <div>
-          <label style={lbl}>Address <span style={{ fontWeight: 400, color: '#94A3B8' }}>(Optional)</span></label>
-          <textarea style={{ ...inputStyle, resize: 'vertical', minHeight: 64 }} value={address} onChange={e => setAddress(e.target.value)} placeholder="Enter address" />
-        </div>
-        {err && <ErrMsg>{err}</ErrMsg>}
+    <Overlay onClose={onCancel} maxWidth={step === 1 ? 520 : 680}>
+      <ModalHeader
+        icon={step === 1 ? <UserCircle size={20} color={ORANGE} /> : <Box size={20} color={ORANGE} />}
+        bg="#FFF3EC"
+        title={step === 1 ? 'Customer Details' : 'Add Blocks'}
+        sub={`Sales — ${meta.label} · Step ${step} of 2`}
+        onClose={onCancel} />
+
+      {/* Step indicator */}
+      <div style={{ display: 'flex', gap: 8, padding: '12px 24px 0' }}>
+        {['Customer', 'Blocks'].map((t, i) => (
+          <div key={t} style={{ flex: 1 }}>
+            <div style={{ height: 4, borderRadius: 4, background: step > i ? ORANGE : '#E2E8F0' }} />
+            <div style={{ fontSize: 11, fontWeight: 700, marginTop: 4, color: step > i ? ORANGE : '#94A3B8' }}>{i + 1}. {t}</div>
+          </div>
+        ))}
       </div>
-      <ModalFooter onCancel={onCancel} onConfirm={confirm} confirmLabel="Open Sales Sheet →" />
+
+      {step === 1 && (
+        <div style={{ padding: '14px 24px 20px', display: 'flex', flexDirection: 'column', gap: 13 }}>
+          <div>
+            <label style={lbl}><UserCircle size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />Customer Name <Req /></label>
+            <SupplierCombo
+              value={name}
+              onChange={v => { setName(v); setErr('') }}
+              onPick={c => { setPhone(normalizeMobile(c.phone)); setAddress(c.address || ''); setCity(c.city || ''); setErr('') }}
+              placeholder="Select or type customer name"
+              storageKey={CUSTOMERS_KEY}
+              noun="customer"
+              autoFocus
+            />
+          </div>
+          <div>
+            <label style={lbl}><Phone size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />Phone Number {optional}</label>
+            <input type="tel" inputMode="numeric" style={inputStyle} value={phone} onChange={e => { setPhone(onlyMobile(e.target.value)); setErr('') }} placeholder="10-digit mobile number" maxLength={10} />
+          </div>
+          <div>
+            <label style={lbl}><MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />City {optional}</label>
+            <input style={inputStyle} value={city} onChange={e => setCity(e.target.value)} placeholder="e.g. Mumbai" />
+          </div>
+          <div>
+            <label style={lbl}>Address {optional}</label>
+            <textarea style={{ ...inputStyle, resize: 'vertical', minHeight: 64 }} value={address} onChange={e => setAddress(e.target.value)} placeholder="Enter address" />
+          </div>
+          {err && <ErrMsg>{err}</ErrMsg>}
+        </div>
+      )}
+
+      {step === 2 && (
+        <div style={{ padding: '14px 24px 20px', display: 'flex', flexDirection: 'column', gap: 13 }}>
+          {/* Customer added */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', borderRadius: 10, background: '#ECFDF5', border: '1px solid #A7F3D0' }}>
+            <CheckCircle size={18} color={GREEN} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 800, color: NAVY }}>{name.trim()}</div>
+              <div style={{ fontSize: 12, color: '#64748B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {[phone, city, address].filter(Boolean).join(' · ') || 'Customer added'}
+              </div>
+            </div>
+            <button type="button" onClick={() => setStep(1)} style={{ ...btnGhost, padding: '5px 10px', fontSize: 12 }}><Pencil size={12} /> Edit</button>
+          </div>
+
+          {/* Added blocks */}
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: NAVY }}>Added Blocks ({addedBlocks.length})</div>
+              <button type="button" onClick={() => setChooser(c => !c)} style={{ ...btnPrimary, padding: '7px 12px', fontSize: 12 }}>
+                {chooser ? <><X size={13} /> Close</> : <><Plus size={13} /> Add Block</>}
+              </button>
+            </div>
+            {addedBlocks.length === 0 && !chooser && (
+              <div style={{ padding: '16px 10px', textAlign: 'center', color: '#94A3B8', fontSize: 13, border: '1px dashed #CBD5E1', borderRadius: 10 }}>
+                No blocks added yet. Click "Add Block" to choose slabs.
+              </div>
+            )}
+            {addedBlocks.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {addedBlocks.map(s => {
+                  const bMeta = materialMeta(s.product)
+                  return (
+                    <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', borderRadius: 10, border: `1.5px solid ${ORANGE}55`, background: '#FFF8F3' }}>
+                      <bMeta.icon size={16} color={bMeta.color} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 800, color: NAVY }}>{blockLabel(s)} <span style={{ fontWeight: 500, color: '#64748B' }}>· {sheetLabel(s)}{s.name ? ` · ${s.name}` : ''}</span></div>
+                        <div style={{ fontSize: 12, color: ORANGE, fontWeight: 700 }}>{picks[s.id].length} slab{picks[s.id].length !== 1 ? 's' : ''} selected</div>
+                      </div>
+                      <button type="button" onClick={() => setOpenBlock(s)} style={{ ...btnGhost, padding: '5px 10px', fontSize: 12 }}>Change</button>
+                      <button type="button" aria-label={`Remove ${blockLabel(s)}`} title="Remove block"
+                        onClick={() => setPicks(p => { const n = { ...p }; delete n[s.id]; return n })}
+                        style={{ border: 'none', background: 'none', color: '#94A3B8', cursor: 'pointer', padding: 4, display: 'flex' }}>
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Block chooser */}
+          {chooser && (
+            <div style={{ border: '1px solid #E2E8F0', borderRadius: 12, padding: 14, background: '#FCFDFE' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+                <div style={{ fontSize: 13, fontWeight: 800, color: NAVY }}>
+                  Choose a block <span style={{ fontWeight: 500, color: '#94A3B8', fontSize: 12 }}>(only available slabs are shown)</span>
+                </div>
+                {sameMaterial.length > 0 && sameMaterial.length < allBlocks.length && (
+                  <label style={{ fontSize: 12, color: '#64748B', display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={showAllMaterials} onChange={e => setShowAllMaterials(e.target.checked)} style={{ accentColor: ORANGE }} />
+                    Show all materials
+                  </label>
+                )}
+              </div>
+              {/* Search by block number (also matches stone name / supplier) */}
+              <div style={{ position: 'relative', marginBottom: 10 }}>
+                <Search size={15} color="#94A3B8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+                <input
+                  style={{ ...inputStyle, paddingLeft: 34, paddingRight: blockSearch ? 34 : 13, background: '#fff' }}
+                  value={blockSearch}
+                  onChange={e => setBlockSearch(e.target.value)}
+                  placeholder="Search by block number…"
+                  aria-label="Search blocks by block number"
+                  autoFocus
+                />
+                {blockSearch && (
+                  <button type="button" aria-label="Clear search" onClick={() => setBlockSearch('')}
+                    style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'none', cursor: 'pointer', color: '#94A3B8', display: 'flex', padding: 4 }}>
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              {blocks.filter(s => availableOf(s) > 0).length === 0 ? (
+                <div style={{ padding: '16px 10px', textAlign: 'center', color: '#94A3B8', fontSize: 13 }}>
+                  No blocks with available slabs. Add a Purchase Sheet first.
+                </div>
+              ) : shownBlocks.length === 0 ? (
+                <div style={{ padding: '16px 10px', textAlign: 'center', color: '#94A3B8', fontSize: 13 }}>
+                  No block matches "{blockSearch.trim()}".
+                </div>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(170px,1fr))', gap: 10 }}>
+                  {shownBlocks.map(s => {
+                    const avail = availableOf(s)
+                    const sel   = (picks[s.id] || []).length
+                    const bMeta = materialMeta(s.product)
+                    return (
+                      <button key={s.id} type="button" onClick={() => setOpenBlock(s)}
+                        style={{
+                          textAlign: 'left', padding: '11px 12px', borderRadius: 11, cursor: 'pointer', position: 'relative',
+                          border: `2px solid ${sel ? ORANGE : '#E2E8F0'}`, background: sel ? '#FFF3EC' : '#fff', transition: 'all .15s',
+                        }}>
+                        {sel > 0 && (
+                          <span style={{ position: 'absolute', top: 8, right: 8, background: ORANGE, color: '#fff', fontSize: 11, fontWeight: 800, borderRadius: 20, padding: '2px 8px' }}>{sel}</span>
+                        )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                          <bMeta.icon size={15} color={bMeta.color} />
+                          <span style={{ fontSize: 14, fontWeight: 800, color: NAVY }}>{blockLabel(s)}</span>
+                        </div>
+                        <div style={{ fontSize: 12, color: '#64748B', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {sheetLabel(s)}{s.name ? ` · ${s.name}` : ''}
+                        </div>
+                        <div style={{ fontSize: 11, color: '#94A3B8', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {s.party || '—'} · {fmtDate(s.date)}
+                        </div>
+                        <div style={{ fontSize: 12, fontWeight: 700, marginTop: 6, color: GREEN }}>{avail} slab{avail !== 1 ? 's' : ''} available</div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {pickedCount > 0 && (
+            <div style={{ padding: '8px 12px', borderRadius: 9, background: '#ECFDF5', color: '#065F46', fontSize: 13, fontWeight: 700 }}>
+              {pickedCount} slab{pickedCount !== 1 ? 's' : ''} from {addedBlocks.length} block{addedBlocks.length !== 1 ? 's' : ''} selected.
+            </div>
+          )}
+          {err && <ErrMsg>{err}</ErrMsg>}
+        </div>
+      )}
+
+      {step === 1
+        ? <ModalFooter onCancel={onCancel} onConfirm={addCustomer} confirmLabel="Add Customer & Continue →" />
+        : (
+          <div style={{ padding: '14px 24px 20px', borderTop: '1px solid #E8EDF3', display: 'flex', justifyContent: 'space-between', gap: 10, position: 'sticky', bottom: 0, background: '#fff' }}>
+            <button type="button" onClick={() => setStep(1)} style={btnGhost}><ArrowLeft size={15} /> Back</button>
+            <button type="button" onClick={confirm} style={btnPrimary}>
+              {pickedCount ? `Open Sales Sheet (${pickedCount}) →` : 'Open Sales Sheet →'}
+            </button>
+          </div>
+        )}
+
+      {openBlock && (
+        <BlockSlabsModal
+          sheet={openBlock}
+          initial={picks[openBlock.id] || []}
+          initialDims={pickDims[openBlock.id] || {}}
+          initialRate={pickRates[openBlock.id] || ''}
+          onCancel={() => setOpenBlock(null)}
+          onDone={(indices, dims, rate) => {
+            setPickDims(d => ({ ...d, [openBlock.id]: dims || {} }))
+            setPickRates(r => ({ ...r, [openBlock.id]: rate || '' }))
+            setPicks(p => {
+              const n = { ...p }
+              if (indices.length) n[openBlock.id] = indices; else delete n[openBlock.id]
+              return n
+            })
+            setOpenBlock(null); setChooser(false); setErr('')
+          }}
+        />
+      )}
+    </Overlay>
+  )
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// BLOCK SLABS MODAL — shows every slab in a purchased block; pick which to sell
+// ════════════════════════════════════════════════════════════════════════════
+function BlockSlabsModal({ sheet, initial, initialDims, initialRate, onCancel, onDone }) {
+  const [sel, setSel] = useState(() => new Set(initial))
+  const sold   = getSoldSet(sheet.id)
+  const blockNo   = sheet.blockNo   || sheet.rows.find(r => r.blockNo)?.blockNo     || ''
+  const thickness = sheet.thickness || sheet.rows.find(r => r.thickness)?.thickness || ''
+
+  // Only available (not yet sold) slabs are listed
+  const slabs = sheet.rows
+    .map((r, i) => ({ i, r }))
+    .filter(s => !sold.has(s.i))
+  const availIdx = slabs.map(s => s.i)
+  const allOn = availIdx.length > 0 && availIdx.every(i => sel.has(i))
+  const toggle = (i) => setSel(prev => { const n = new Set(prev); n.has(i) ? n.delete(i) : n.add(i); return n })
+  // Length / width are blank — the user types the sold size. Typing selects the slab.
+  const [dims, setDims] = useState(() => ({ ...(initialDims || {}) }))
+  const setDim = (i, f, v) => {
+    setDims(d => ({ ...d, [i]: { ...(d[i] || {}), [f]: v } }))
+    if (v !== '') setSel(prev => prev.has(i) ? prev : new Set(prev).add(i))
+  }
+  // Area from the entered length × width (× pieces), same as the Purchase Sheet
+  const sym = AREA_SYMBOL[sheet.outputUnit || 'feet']
+  const areaOf = (s) => rowArea(dims[s.i]?.length, dims[s.i]?.width, sheet.inputUnit || 'inch', sheet.outputUnit || 'feet')
+  const selArea = slabs.filter(s => sel.has(s.i)).reduce((a, s) => a + areaOf(s), 0)
+  // One rate applied to every slab in this block
+  const [rate, setRate] = useState(initialRate || '')
+  const rateN = parseFloat(rate) || 0
+  const amountOf = (s) => +(Number(fmtArea(areaOf(s))) * rateN).toFixed(2)
+  const selAmount = +slabs.filter(s => sel.has(s.i)).reduce((a, s) => a + amountOf(s), 0).toFixed(2)
+
+  return (
+    <Overlay onClose={onCancel} maxWidth={860} zIndex={120}>
+      <ModalHeader icon={<Box size={20} color={ORANGE} />} bg="#FFF3EC"
+        title={blockNo ? `Block ${blockNo}` : (sheet.name || 'Block')}
+        sub={[sheetLabel(sheet), sheet.name, thickness && `${thickness} thick`, sheet.party].filter(Boolean).join(' · ')}
+        onClose={onCancel} />
+      <div style={{ padding: '14px 20px' }}>
+        {/* Rate for all slabs */}
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap', padding: '12px 14px', marginBottom: 12, borderRadius: 10, background: '#FFF8F3', border: `1px solid ${ORANGE}33` }}>
+          <div style={{ minWidth: 200 }}>
+            <label style={lbl}>Rate per {sym} (applies to all slabs)</label>
+            <div style={{ position: 'relative' }}>
+              <span style={{ position: 'absolute', left: 11, top: '50%', transform: 'translateY(-50%)', color: '#94A3B8', fontWeight: 700 }}>₹</span>
+              <input type="text" inputMode="decimal" autoComplete="off" value={rate}
+                onChange={e => setRate(e.target.value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1'))}
+                placeholder="0" aria-label={`Rate per ${sym} for all slabs`}
+                style={{ ...inputStyle, paddingLeft: 26, fontWeight: 700, color: ORANGE, background: '#fff' }} />
+            </div>
+          </div>
+          <span style={{ fontSize: 12, color: '#64748B', paddingBottom: 10 }}>
+            Amount = Area × Rate. You can still change one slab's rate in the Sales Sheet.
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 13, color: '#64748B' }}>
+            <b style={{ color: NAVY }}>{sel.size}</b> of {availIdx.length} available slabs selected
+            {selArea > 0
+              ? <> · Total area <b style={{ color: ORANGE }}>{fmtArea(selArea)} {sym}</b></>
+              : <span style={{ color: '#94A3B8' }}> · enter the length &amp; width for each slab</span>}
+          </span>
+          <button type="button" style={{ ...btnGhost, padding: '6px 12px', fontSize: 12 }}
+            onClick={() => setSel(allOn ? new Set() : new Set(availIdx))}>
+            {allOn ? 'Clear all' : 'Select all available'}
+          </button>
+        </div>
+        <div style={{ border: '1px solid #E2E8F0', borderRadius: 10, overflow: 'hidden', overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <thead>
+              <tr>
+                <th style={{ ...th, background: NAVY, color: '#fff', width: 44 }}></th>
+                <th style={{ ...th, background: NAVY, color: '#fff' }}>Slab No.</th>
+                <th style={{ ...th, background: ORANGE, color: '#fff' }}>Length ({unitLabel(sheet.inputUnit || 'inch')})</th>
+                <th style={{ ...th, background: ORANGE, color: '#fff' }}>Width ({unitLabel(sheet.inputUnit || 'inch')})</th>
+                <th style={{ ...th, background: '#1F3A64', color: '#fff' }}>Area ({sym})</th>
+                <th style={{ ...th, background: ORANGE, color: '#fff' }}>Amount (₹)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {slabs.length === 0 && (
+                <tr><td colSpan={6} style={{ ...td, padding: 24, color: '#94A3B8' }}>All slabs in this block are sold.</td></tr>
+              )}
+              {slabs.map(s => {
+                const on = sel.has(s.i)
+                return (
+                  <tr key={s.i} onClick={() => toggle(s.i)}
+                    style={{ cursor: 'pointer', background: on ? '#FFF8F3' : '#fff' }}>
+                    <td style={td}>
+                      <input type="checkbox" checked={on} onChange={() => toggle(s.i)} onClick={e => e.stopPropagation()} aria-label={`Select slab ${s.i + 1}`} style={{ accentColor: ORANGE, width: 16, height: 16, cursor: 'pointer' }} />
+                    </td>
+                    <td style={{ ...td, fontWeight: 700, color: on ? ORANGE : NAVY }}>Slab {s.i + 1}</td>
+                    {['length', 'width'].map(f => (
+                      <td key={f} style={{ ...td, padding: '6px 8px' }} onClick={e => e.stopPropagation()}>
+                        {/* text + decimal keypad: no up/down spinner arrows */}
+                        <input type="text" inputMode="decimal" autoComplete="off"
+                          value={dims[s.i]?.[f] ?? ''}
+                          onChange={e => {
+                            // digits and a single decimal point only
+                            const v = e.target.value.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1')
+                            setDim(s.i, f, v)
+                          }}
+                          placeholder="0" aria-label={`Slab ${s.i + 1} ${f}`}
+                          style={{ width: 80, padding: '6px 8px', border: `1.5px solid ${on ? ORANGE : '#E2E8F0'}`, borderRadius: 7, fontSize: 13, textAlign: 'center', outline: 'none', background: '#fff' }} />
+                      </td>
+                    ))}
+                    <td style={{ ...td, fontFamily: 'monospace', fontWeight: 700, color: on ? ORANGE : NAVY, background: '#F0F4FF' }}>
+                      {areaOf(s) > 0 ? fmtArea(areaOf(s)) : '—'}
+                    </td>
+                    <td style={{ ...td, fontFamily: 'monospace', fontWeight: 700, color: on ? ORANGE : NAVY, background: '#FFF8F3' }}>
+                      {areaOf(s) > 0 && rateN > 0 ? inrFmt(amountOf(s)) : '—'}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+            {slabs.length > 0 && (
+              <tfoot>
+                <tr style={{ background: '#F8FAFC', borderTop: '2px solid #E2E8F0' }}>
+                  <td style={{ ...td, fontWeight: 800, textAlign: 'left' }} colSpan={4}>
+                    Total — {sel.size} slab{sel.size !== 1 ? 's' : ''} selected
+                  </td>
+                  <td style={{ ...td, fontWeight: 900, fontFamily: 'monospace', color: NAVY, background: '#F0F4FF' }}>
+                    {fmtArea(selArea)} {sym}
+                  </td>
+                  <td style={{ ...td, fontWeight: 900, fontFamily: 'monospace', color: ORANGE, background: '#FFF8F3' }}>
+                    {rateN > 0 ? inrFmt(selAmount) : '—'}
+                  </td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+
+        {/* Total sq ft summary */}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 22, flexWrap: 'wrap', marginTop: 12, padding: '10px 14px', borderRadius: 10, background: '#F8FAFC', border: '1px solid #E2E8F0', fontSize: 13 }}>
+          <span style={{ color: '#64748B' }}>Selected slabs: <b style={{ color: NAVY }}>{sel.size}</b></span>
+          <span style={{ color: '#64748B' }}>Total Sq.Ft: <b style={{ color: NAVY, fontFamily: 'monospace', fontSize: 15 }}>{fmtArea(selArea)} {sym}</b></span>
+          {rateN > 0 && <span style={{ color: '#64748B' }}>Total Amount: <b style={{ color: ORANGE, fontFamily: 'monospace', fontSize: 15 }}>{inrFmt(selAmount)}</b></span>}
+        </div>
+      </div>
+      <ModalFooter onCancel={onCancel} onConfirm={() => onDone([...sel], dims, rate)} confirmLabel={`Select ${sel.size} slab${sel.size !== 1 ? 's' : ''}`} />
     </Overlay>
   )
 }
@@ -611,19 +1314,33 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
   const [name,       setName]       = useState(sheet.name  || '')
   const [party,      setParty]      = useState(sheet.party || '')
   const [date,       setDate]       = useState(sheet.date  || todayISO())
+  const [blockNo,    setBlockNo]    = useState(sheet.blockNo || sheet.rows?.find(r => r.blockNo)?.blockNo || '')
+  const [thickness,  setThickness]  = useState(sheet.thickness || sheet.rows?.find(r => r.thickness)?.thickness || '')
+  const [gstInput,   setGstInput]   = useState(sheet.gstAmount ?? '')
+  const [partyPhone,   setPartyPhone]   = useState(normalizeMobile(sheet.partyPhone))
+  const [partyAddress, setPartyAddress] = useState(sheet.partyAddress || '')
+  const [partyCity,    setPartyCity]    = useState(sheet.partyCity    || '')
+  const [loadingCharge,   setLoadingCharge]   = useState(sheet.loadingCharge ?? '')
+  const [unloadingCharge, setUnloadingCharge] = useState(sheet.unloadingCharge ?? '')
+  const [transportCharge, setTransportCharge] = useState(sheet.transportCharge ?? '')
+  const [insuranceCharge, setInsuranceCharge] = useState(sheet.insuranceCharge ?? '')
   const [saving,     setSaving]     = useState(false)
   const [units,      setUnits]      = useState(() => allUnits())
   const [addUnitOpen, setAddUnitOpen] = useState(false)
   const sym = AREA_SYMBOL[outputUnit]
 
   function emptyPurchaseRow() {
-    return { length: '', width: '', blockNo: '', thickness: '', pieces: '', purchaseRate: '', remarks: '' }
+    return { length: '', width: '', pieces: '', purchaseRate: '', remarks: '' }
   }
 
   const setCell = (i, field, val) =>
     setRows(rs => rs.map((r, idx) => idx === i ? { ...r, [field]: val } : r))
 
-  const addRow = () => setRows(rs => [...rs, emptyPurchaseRow()])
+  // New row takes the rate of the last row that has one, so Amount fills in as soon as length & width are typed
+  const addRow = () => setRows(rs => {
+    const lastRate = [...rs].reverse().find(r => r.purchaseRate !== '' && r.purchaseRate != null)?.purchaseRate ?? ''
+    return [...rs, { ...emptyPurchaseRow(), purchaseRate: lastRate }]
+  })
   const removeRow = (i) => setRows(rs => rs.length > 1 ? rs.filter((_, idx) => idx !== i) : rs)
   const copyPrev  = () =>
     setRows(rs => rs.map((r, i) => {
@@ -632,7 +1349,6 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
       return { ...r,
         length: r.length === '' ? p.length : r.length,
         width:  r.width  === '' ? p.width  : r.width,
-        thickness: r.thickness === '' ? p.thickness : r.thickness,
         pieces: r.pieces === '' ? p.pieces : r.pieces,
       }
     }))
@@ -651,6 +1367,14 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
 
   const grandTotal = rowCalc.reduce((a, r) => a + r.amount, 0)
 
+  // Extra charges (entered manually)
+  const gstAmount  = parseFloat(gstInput) || 0
+  const loadingN   = parseFloat(loadingCharge)   || 0
+  const unloadingN = parseFloat(unloadingCharge) || 0
+  const transportN = parseFloat(transportCharge) || 0
+  const insuranceN = parseFloat(insuranceCharge) || 0
+  const finalTotal = +(grandTotal + gstAmount + loadingN + unloadingN + transportN + insuranceN).toFixed(2)
+
   const save = () => {
     setSaving(true)
     const payload = {
@@ -659,10 +1383,17 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
       party: party.trim() || sheet.party || '',
       date, sheetType: 'purchase',
       truckNumber: sheet.truckNumber || '',
+      blockNo: blockNo.trim(), thickness: String(thickness).trim(),
+      partyPhone: partyPhone.trim(), partyAddress: partyAddress.trim(), partyCity: partyCity.trim(),
+      gstAmount: gstInput, loadingCharge, unloadingCharge, transportCharge, insuranceCharge, finalTotal,
       quantityOption: sheet.quantityOption !== false,
       imageDataUrl: sheet.imageDataUrl || '',
-      inputUnit, outputUnit, rows, total,
+      inputUnit, outputUnit,
+      // stamp block/thickness on each row so Sales sheets can still read them
+      rows: rows.map(r => ({ ...r, blockNo: blockNo.trim(), thickness: String(thickness).trim() })),
+      total,
     }
+    saveSupplier({ name: party, phone: partyPhone, address: partyAddress, city: partyCity })
     if (sheet.id) stoneApi.update(sheet.id, payload)
     else          stoneApi.create(payload)
     setSaving(false)
@@ -670,19 +1401,29 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
   }
 
   const downloadExcel = () => {
-    const header = ['No.', 'Block No', `Length (${unitLabel(inputUnit)})`, `Width (${unitLabel(inputUnit)})`, `Thickness`, ...(sheet.quantityOption !== false ? ['Pieces'] : []), `Area (${sym})`, 'Purchase Rate (₹)', 'Amount (₹)', 'Remarks']
+    const q = sheet.quantityOption !== false
+    const header = ['No.', `Length (${unitLabel(inputUnit)})`, `Width (${unitLabel(inputUnit)})`, ...(q ? ['Pieces'] : []), `Area (${sym})`, 'Purchase Rate (₹)', 'Amount (₹)', 'Remarks']
     const body = rows.map((r, i) => [
-      i + 1, r.blockNo || '', r.length || '', r.width || '', r.thickness || '',
-      ...(sheet.quantityOption !== false ? [r.pieces || ''] : []), rowCalc[i].sqft,
+      i + 1, r.length || '', r.width || '',
+      ...(q ? [r.pieces || ''] : []), rowCalc[i].sqft,
       r.purchaseRate || '', rowCalc[i].amount, r.remarks || '',
     ])
+    const pad = Array(q ? 4 : 3).fill('')
     const aoa = [
-      [`${meta.label} — Purchase Sheet`], ['Supplier', party], ['Name', name], ['Date', fmtDate(date)], [],
+      [`${meta.label} — Purchase Sheet`], ['Supplier', party], ['Mobile', partyPhone], ['Address', [partyAddress, partyCity].filter(Boolean).join(', ')],
+      ['Name', name], ['Date', fmtDate(date)],
+      ['Block No', blockNo], ['Thickness', thickness], [],
       header, ...body, [],
-      [...Array(sheet.quantityOption !== false ? 6 : 5).fill(''), 'Total Area', '', grandTotal > 0 ? grandTotal : ''],
+      [...pad, 'Sub Total', '', grandTotal],
+      [...pad, 'GST Amount', '', gstAmount],
+      [...pad, 'Loading Charge', '', loadingN],
+      [...pad, 'Unloading Charge', '', unloadingN],
+      [...pad, 'Transportation', '', transportN],
+      [...pad, 'Insurance', '', insuranceN],
+      [...pad, 'Final Total', '', finalTotal],
     ]
     const ws = XLSX.utils.aoa_to_sheet(aoa)
-    ws['!cols'] = (sheet.quantityOption !== false ? [6, 12, 14, 14, 12, 10, 14, 18, 16, 22] : [6, 12, 14, 14, 12, 14, 18, 16, 22]).map(w => ({ wch: w }))
+    ws['!cols'] = (q ? [6, 14, 14, 10, 14, 18, 16, 22] : [6, 14, 14, 14, 18, 16, 22]).map(w => ({ wch: w }))
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, 'Purchase')
     XLSX.writeFile(wb, `purchase_${(name || 'sheet').replace(/[^\w-]+/g,'_')}.xlsx`)
@@ -712,6 +1453,16 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
         </div>
       </div>
 
+      {/* Sticky action bar — always reachable without scrolling to the bottom */}
+      <div style={{ position: 'sticky', top: 0, zIndex: 20, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', padding: '10px 12px', marginBottom: 14, background: 'rgba(255,255,255,0.95)', backdropFilter: 'blur(6px)', border: '1px solid #EEF2F7', borderRadius: 10, boxShadow: '0 4px 14px rgba(30,45,74,.08)' }}>
+        <button onClick={addRow}   style={btnTeal}><Plus size={15} /> Add Row</button>
+        <button onClick={copyPrev} style={btnGhost}><Copy size={15} /> Copy Previous</button>
+        <button onClick={downloadExcel} style={btnGhost}><Download size={15} /> Download Excel</button>
+        <button onClick={save} disabled={saving} style={{ ...btnPrimary, marginLeft: 'auto', opacity: saving ? .7 : 1 }}>
+          <Save size={15} /> {saving ? 'Saving…' : 'Save Sheet'}
+        </button>
+      </div>
+
       {/* Meta inputs */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 12, marginBottom: 14 }}>
         <div>
@@ -720,7 +1471,24 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
         </div>
         <div>
           <label style={lbl}>Supplier / Party</label>
-          <input style={inputStyle} value={party} onChange={e => setParty(e.target.value)} placeholder="Supplier name" />
+          <SupplierCombo
+            value={party}
+            onChange={setParty}
+            onPick={s => { setPartyPhone(normalizeMobile(s.phone)); setPartyAddress(s.address || ''); setPartyCity(s.city || '') }}
+            placeholder="Supplier name"
+          />
+        </div>
+        <div>
+          <label style={lbl}>Supplier Mobile</label>
+          <input type="tel" inputMode="numeric" style={inputStyle} value={partyPhone} onChange={e => setPartyPhone(onlyMobile(e.target.value))} placeholder="10-digit mobile number" maxLength={10} />
+        </div>
+        <div>
+          <label style={lbl}>Supplier Address</label>
+          <input style={inputStyle} value={partyAddress} onChange={e => setPartyAddress(e.target.value)} placeholder="Address" />
+        </div>
+        <div>
+          <label style={lbl}>City</label>
+          <input style={inputStyle} value={partyCity} onChange={e => setPartyCity(e.target.value)} placeholder="City" />
         </div>
         <div>
           <label style={lbl}>Date</label>
@@ -728,22 +1496,28 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
         </div>
         <UnitSelect label="Input unit"  value={inputUnit}  onChange={setInputUnit}  accent={TEAL}   units={units} onAddUnit={() => setAddUnitOpen(true)} />
         <UnitSelect label="Output unit" value={outputUnit} onChange={setOutputUnit} accent={ORANGE} units={units} onAddUnit={() => setAddUnitOpen(true)} />
+        <div>
+          <label style={lbl}>Block Number</label>
+          <input style={inputStyle} value={blockNo} onChange={e => setBlockNo(e.target.value)} placeholder="e.g. B-01" />
+        </div>
+        <div>
+          <label style={lbl}>Thickness</label>
+          <input style={inputStyle} value={thickness} onChange={e => setThickness(e.target.value)} placeholder="e.g. 18 mm" />
+        </div>
       </div>
 
       {/* Spreadsheet grid */}
       <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 900 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 700 }}>
           <thead>
             <tr style={{ background: NAVY, color: '#fff' }}>
               <th style={{ ...th, width: 44 }}>No.</th>
-              <th style={{ ...th, width: 90 }}>Block No</th>
               <th style={th}>Length<br /><small style={{ fontWeight: 400, opacity: .7 }}>({unitLabel(inputUnit)})</small></th>
               <th style={th}>Width<br /><small style={{ fontWeight: 400, opacity: .7 }}>({unitLabel(inputUnit)})</small></th>
-              <th style={th}>Thickness</th>
               {sheet.quantityOption !== false && <th style={th}>Pieces</th>}
-              <th style={{ ...th, background: '#1F3A64' }}>Area<br /><small style={{ fontWeight: 400, opacity: .7 }}>({sym})</small></th>
-              <th style={{ ...th, background: ORANGE }}>Rate (₹/{sym})</th>
-              <th style={{ ...th, background: ORANGE }}>Amount (₹)</th>
+              <th style={{ ...th, background: '#1F3A64', color: '#fff' }}>Area<br /><small style={{ fontWeight: 400, opacity: .7 }}>({sym})</small></th>
+              <th style={{ ...th, background: ORANGE, color: '#fff' }}>Rate (₹/{sym})</th>
+              <th style={{ ...th, background: ORANGE, color: '#fff' }}>Amount (₹)</th>
               <th style={th}>Remarks</th>
               <th style={{ ...th, width: 36 }}></th>
             </tr>
@@ -757,10 +1531,8 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
                   onMouseLeave={e => e.currentTarget.style.background = i % 2 === 0 ? '#fff' : '#FAFBFC'}
                 >
                   <td style={{ ...td, fontWeight: 700, color: '#64748B', background: '#F8FAFC' }}>{i + 1}</td>
-                  <td style={td}><input value={r.blockNo  || ''} onChange={e => setCell(i,'blockNo',e.target.value)}   style={gridInput} placeholder="B-01" /></td>
                   <td style={td}><input type="number" value={r.length || ''} onChange={e => setCell(i,'length',e.target.value)}  style={gridInput} placeholder="0" /></td>
                   <td style={td}><input type="number" value={r.width  || ''} onChange={e => setCell(i,'width', e.target.value)}  style={gridInput} placeholder="0" /></td>
-                  <td style={td}><input type="number" value={r.thickness||''} onChange={e => setCell(i,'thickness',e.target.value)} style={gridInput} placeholder="—" /></td>
                   {sheet.quantityOption !== false && <td style={td}><input type="number" value={r.pieces || ''} onChange={e => setCell(i,'pieces',e.target.value)}  style={gridInput} placeholder="1" min="1" /></td>}
                   <td style={{ ...td, fontFamily: 'monospace', fontWeight: 700, color: NAVY, background: '#F0F4FF' }}>
                     {calc.sqft || '—'}
@@ -783,7 +1555,7 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
           </tbody>
           <tfoot>
             <tr style={{ background: '#F8FAFC', borderTop: '2px solid #E2E8F0' }}>
-              <td style={{ ...td, fontWeight: 800 }} colSpan={sheet.quantityOption !== false ? 6 : 5}>Total ({rows.length} rows)</td>
+              <td style={{ ...td, fontWeight: 800 }} colSpan={sheet.quantityOption !== false ? 4 : 3}>Total ({rows.length} rows)</td>
               <td style={{ ...td, fontWeight: 900, color: NAVY, fontFamily: 'monospace', background: '#F0F4FF' }}>{fmtArea(total)} {sym}</td>
               <td style={{ ...td, fontWeight: 800, background: '#FFF8F3' }}>Grand Total</td>
               <td style={{ ...td, fontWeight: 900, color: ORANGE, fontFamily: 'monospace', background: '#FFF8F3' }}>
@@ -793,6 +1565,37 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
             </tr>
           </tfoot>
         </table>
+      </div>
+
+      {/* Extra charges — entered manually */}
+      <div className="card" style={{ padding: 16, marginTop: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: 12 }}>
+          <div>
+            <label style={lbl}>GST Amount (₹)</label>
+            <input type="number" min="0" style={inputStyle} value={gstInput} onChange={e => setGstInput(e.target.value)} placeholder="0" />
+          </div>
+          <div>
+            <label style={lbl}>Loading Charge (₹)</label>
+            <input type="number" min="0" style={inputStyle} value={loadingCharge} onChange={e => setLoadingCharge(e.target.value)} placeholder="0" />
+          </div>
+          <div>
+            <label style={lbl}>Unloading Charge (₹)</label>
+            <input type="number" min="0" style={inputStyle} value={unloadingCharge} onChange={e => setUnloadingCharge(e.target.value)} placeholder="0" />
+          </div>
+          <div>
+            <label style={lbl}>Transportation (₹)</label>
+            <input type="number" min="0" style={inputStyle} value={transportCharge} onChange={e => setTransportCharge(e.target.value)} placeholder="0" />
+          </div>
+          <div>
+            <label style={lbl}>Insurance (₹)</label>
+            <input type="number" min="0" style={inputStyle} value={insuranceCharge} onChange={e => setInsuranceCharge(e.target.value)} placeholder="0" />
+          </div>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 24, flexWrap: 'wrap', marginTop: 14, fontSize: 13, color: '#64748B' }}>
+          <span>Sub Total: <b style={{ color: NAVY }}>{inrFmt(grandTotal)}</b></span>
+          <span>GST: <b style={{ color: NAVY }}>{inrFmt(gstAmount)}</b></span>
+          <span>Final Total: <b style={{ color: ORANGE, fontSize: 15 }}>{inrFmt(finalTotal)}</b></span>
+        </div>
       </div>
 
       {/* Action bar */}
@@ -819,83 +1622,69 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
 // ════════════════════════════════════════════════════════════════════════════
 function SalesSheet({ sheet, customer, onBack, onSaved }) {
   const meta = materialMeta(sheet.product)
-  const sym  = AREA_SYMBOL[sheet.outputUnit || 'feet']
 
-  // Each row: { length, width, blockNo, thickness, pieces, salesRate, gstPct, remarks }
-  const [rows,       setRows]      = useState(() =>
-    sheet.rows.length ? sheet.rows.map(r => ({
+  // Each row: { slabNo, length, width, salesRate, blockNo, thickness, remarks, srcSheetId?, srcRow? }
+  // srcSheetId/srcRow link a row back to the purchased slab it was picked from.
+  const [rows, setRows] = useState(() =>
+    (sheet.rows || []).map(r => ({
+      slabNo: slabNoOf(r),
       length: r.length || '', width: r.width || '', blockNo: r.blockNo || '',
-      thickness: r.thickness || '', pieces: r.pieces || '', salesRate: r.salesRate || '',
-      gstPct: r.gstPct ?? 18, remarks: r.remarks || '',
-    })) : [emptySalesRow()])
+      thickness: r.thickness || '', salesRate: r.salesRate || '', remarks: r.remarks || '',
+      ...(r.srcSheetId ? { srcSheetId: r.srcSheetId, srcRow: r.srcRow } : {}),
+    })))
+  // GST is entered manually as an amount (same as Purchase side).
+  // Very old sheets stored GST % per row — convert that to an amount once.
+  const [gstAmount, setGstAmount] = useState(() => {
+    if (sheet.gstAmount != null && sheet.gstAmount !== '') return String(sheet.gstAmount)
+    const legacy = (sheet.rows || []).reduce((a, r) => {
+      if (r.gstPct == null) return a
+      const sqft = Number(fmtArea(rowArea(r.length, r.width, sheet.inputUnit || 'inch', sheet.outputUnit || 'feet')))
+      return a + sqft * (parseFloat(r.salesRate) || 0) * (parseFloat(r.gstPct) || 0) / 100
+    }, 0)
+    return legacy ? String(+legacy.toFixed(2)) : ''
+  })
+  // Extra charges (manual amounts) — same as Purchase side
+  const [loadingCharge,   setLoadingCharge]   = useState(sheet.loadingCharge   ?? '')
+  const [unloadingCharge, setUnloadingCharge] = useState(sheet.unloadingCharge ?? '')
+  const [transportCharge, setTransportCharge] = useState(sheet.transportCharge ?? '')
+  const [insuranceCharge, setInsuranceCharge] = useState(sheet.insuranceCharge ?? '')
   const [inputUnit,  setInputUnit]  = useState(sheet.inputUnit  || 'inch')
   const [outputUnit, setOutputUnit] = useState(sheet.outputUnit || 'feet')
   const [saving,     setSaving]     = useState(false)
   const [units,      setUnits]      = useState(() => allUnits())
   const [addUnitOpen, setAddUnitOpen] = useState(false)
+  const aLbl = areaLabel(outputUnit)
 
-  // Sold items (persisted in localStorage by sheetId — temp id until saved)
-  const tempId = useRef('sales_' + Date.now())
-  const sheetId = sheet.id || tempId.current
-  const [soldSet, setSoldSet] = useState(() => getSoldSet(sheetId))
+  // Stone name of each source block (shown in the block header)
+  const blockInfo = useMemo(() => blockStoneNames(rows), [rows])
 
-  // Confirm-sell modal
-  const [confirmSell, setConfirmSell] = useState(null) // rowIndex or null
-  // Undo sell modal
-  const [confirmUndo, setConfirmUndo] = useState(null)
-
-  function emptySalesRow() {
-    return { length: '', width: '', blockNo: '', thickness: '', pieces: '1', salesRate: '', gstPct: 18, remarks: '' }
-  }
-
+  const numOnly = (v) => v.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1')
   const setCell = (i, field, val) =>
     setRows(rs => rs.map((r, idx) => idx === i ? { ...r, [field]: val } : r))
 
-  const addRow    = () => setRows(rs => [...rs, emptySalesRow()])
-  const removeRow = (i) => {
-    if (soldSet.has(i)) return  // can't remove a sold row
-    setRows(rs => rs.length > 1 ? rs.filter((_, idx) => idx !== i) : rs)
-    // shift sold indices
-    setSoldSet(prev => {
-      const next = new Set()
-      prev.forEach(idx => { if (idx < i) next.add(idx); else if (idx > i) next.add(idx - 1) })
-      return next
-    })
-  }
+  // Add a slab to a block (or to "Other slabs" when blockNo is '')
+  const addRow = (blockNo = '') => setRows(rs => {
+    const sample = rs.find(r => (r.blockNo || '') === blockNo) || {}
+    return [...rs, { slabNo: '', length: '', width: '', salesRate: sample.salesRate || '', blockNo, thickness: sample.thickness || '', remarks: '' }]
+  })
+  const removeRow = (i) => setRows(rs => rs.filter((_, idx) => idx !== i))
 
-  // Sell a row
-  const doSell = (i) => {
-    markRowSold(sheetId, i)
-    setSoldSet(prev => { const n = new Set(prev); n.add(i); return n })
-    setConfirmSell(null)
-  }
-  // Undo sell
-  const doUndo = (i) => {
-    unmarkRowSold(sheetId, i)
-    setSoldSet(prev => { const n = new Set(prev); n.delete(i); return n })
-    setConfirmUndo(null)
-  }
-
-  // Per-row calculations
+  // Per-row calculations (area = length × width, no pieces)
   const rowCalc = useMemo(() => rows.map(r => {
-    const area    = rowArea(r.length, r.width, inputUnit, outputUnit)
-    const sqft    = fmtArea(area)
-    const pieces  = parseFloat(r.pieces) || 1
-    const rate    = parseFloat(r.salesRate) || 0
-    const gst     = parseFloat(r.gstPct)  || 0
-    const taxable = +(Number(sqft) * pieces * rate).toFixed(2)
-    const gstAmt  = +(taxable * gst / 100).toFixed(2)
-    const total   = +(taxable + gstAmt).toFixed(2)
-    return { area, sqft, taxable, gstAmt, total }
+    const sqft  = Number(fmtArea(rowArea(r.length, r.width, inputUnit, outputUnit)))
+    const rate  = parseFloat(r.salesRate) || 0
+    return { sqft, total: +(sqft * rate).toFixed(2) }
   }), [rows, inputUnit, outputUnit])
 
-  const availRows = rows.filter((_, i) => !soldSet.has(i))
-  const soldRows  = rows.filter((_, i) =>  soldSet.has(i))
-  const grandTotal    = rowCalc.reduce((a, r) => a + r.total, 0)
-  const soldTotal     = rowCalc.filter((_, i) => soldSet.has(i)).reduce((a, r) => a + r.total, 0)
-  const availableTotal = rowCalc.filter((_, i) => !soldSet.has(i)).reduce((a, r) => a + r.total, 0)
-
-  const sheetTotal = sumArea(rows, inputUnit, outputUnit)
+  const groups      = groupByBlock(rows)
+  const sheetTotal  = +rowCalc.reduce((a, r) => a + r.sqft, 0).toFixed(2)
+  const grandTotal  = +rowCalc.reduce((a, r) => a + r.total, 0).toFixed(2)   // sub total (before GST)
+  const gstN        = parseFloat(gstAmount) || 0
+  const loadingN    = parseFloat(loadingCharge)   || 0
+  const unloadingN  = parseFloat(unloadingCharge) || 0
+  const transportN  = parseFloat(transportCharge) || 0
+  const insuranceN  = parseFloat(insuranceCharge) || 0
+  const finalTotal  = +(grandTotal + gstN + loadingN + unloadingN + transportN + insuranceN).toFixed(2)
 
   const save = () => {
     setSaving(true)
@@ -906,37 +1695,55 @@ function SalesSheet({ sheet, customer, onBack, onSaved }) {
       date: sheet.date || todayISO(),
       sheetType: 'sales',
       customerDetails: customer,
+      gstPct: null, gstAmount: gstN, subTotal: grandTotal,
+      loadingCharge, unloadingCharge, transportCharge, insuranceCharge, finalTotal,
       inputUnit, outputUnit, rows, total: sheetTotal,
     }
-    const saved = sheet.id ? stoneApi.update(sheet.id, payload) : stoneApi.create(payload)
-    // If this was a fresh sheet, update the sheetId in soldMap
-    if (!sheet.id && saved?.id) {
-      const m = loadSoldMap()
-      m[saved.id] = Array.from(soldSet)
-      delete m[sheetId]
-      saveSoldMap(m)
-    }
+    if (sheet.id) stoneApi.update(sheet.id, payload)
+    else          stoneApi.create(payload)
+    // Slabs picked from purchased blocks are now sold — lock them in the block
+    const srcKey = (r) => `${r.srcSheetId}#${r.srcRow}`
+    const kept = new Set(rows.filter(r => r.srcSheetId != null && r.srcRow != null).map(srcKey))
+    rows.forEach(r => { if (r.srcSheetId != null && r.srcRow != null) markRowSold(r.srcSheetId, r.srcRow) })
+    // Slabs deleted from this sale become available in their block again
+    ;(sheet.rows || []).forEach(r => {
+      if (r.srcSheetId != null && r.srcRow != null && !kept.has(srcKey(r))) unmarkRowSold(r.srcSheetId, r.srcRow)
+    })
     setSaving(false)
     onSaved()
   }
 
   const downloadExcel = () => {
-    const header = ['No.', 'Block No', `Length (${unitLabel(inputUnit)})`, `Width (${unitLabel(inputUnit)})`, 'Thickness', 'Pieces', `Area (${sym})`, 'Rate (₹)', 'GST %', 'Taxable (₹)', 'GST Amt (₹)', 'Total (₹)', 'Status', 'Remarks']
-    const body = rows.map((r, i) => {
-      const c = rowCalc[i]
-      return [i + 1, r.blockNo||'', r.length||'', r.width||'', r.thickness||'',
-        r.pieces||'', c.sqft, r.salesRate||'', r.gstPct, c.taxable, c.gstAmt, c.total,
-        soldSet.has(i) ? 'SOLD' : 'Available', r.remarks||'']
+    const header = ['No.', 'Slab No', `Length (${unitLabel(inputUnit)})`, `Width (${unitLabel(inputUnit)})`, `Area (${aLbl})`, 'Rate (₹)', 'Amount (₹)']
+    const body = []
+    groups.forEach(g => {
+      body.push([g.blockNo ? `Block ${g.blockNo}` : 'Other slabs'])
+      g.idxs.forEach((i, n) => {
+        const r = rows[i], c = rowCalc[i]
+        body.push([n + 1, r.slabNo ? `Slab ${r.slabNo}` : '', r.length || '', r.width || '', c.sqft, r.salesRate || '', c.total])
+      })
+      const gArea = +g.idxs.reduce((a, i) => a + rowCalc[i].sqft, 0).toFixed(2)
+      const gAmt  = +g.idxs.reduce((a, i) => a + rowCalc[i].total, 0).toFixed(2)
+      body.push(['', '', '', 'Block Total', gArea, '', gAmt], [])
     })
+    const pad = Array(5).fill('')
     const aoa = [
       [`${meta.label} — Sales Sheet`],
       ['Customer', customer.name, '', 'Phone', customer.phone || ''],
+      ['Address', [customer.address, customer.city].filter(Boolean).join(', ')],
       ['Date', fmtDate(sheet.date)], [],
-      header, ...body, [],
-      ['', '', '', '', '', '', '', '', '', '', 'Grand Total', grandTotal],
+      header, ...body,
+      [...pad, `Total ${aLbl}`, sheetTotal],
+      [...pad, 'Sub Total', grandTotal],
+      [...pad, 'GST Amount', gstN],
+      [...pad, 'Loading Charge', loadingN],
+      [...pad, 'Unloading Charge', unloadingN],
+      [...pad, 'Transportation', transportN],
+      [...pad, 'Insurance', insuranceN],
+      [...pad, 'Final Total', finalTotal],
     ]
     const ws = XLSX.utils.aoa_to_sheet(aoa)
-    ws['!cols'] = [6, 12, 14, 14, 12, 10, 14, 14, 8, 14, 14, 14, 12, 20].map(w => ({ wch: w }))
+    ws['!cols'] = [8, 12, 14, 14, 14, 16, 16].map(w => ({ wch: w }))
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Sales')
     XLSX.writeFile(wb, `sales_${(customer.name || 'sheet').replace(/[^\w-]+/g,'_')}.xlsx`)
   }
@@ -968,187 +1775,142 @@ function SalesSheet({ sheet, customer, onBack, onSaved }) {
         </div>
       </div>
 
-      {/* Summary badges */}
-      <div style={{ display: 'flex', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
-        <SummaryBadge label="Total Items" value={rows.length} color={NAVY} />
-        <SummaryBadge label="Available" value={availRows.length} color={GREEN} />
-        <SummaryBadge label="Sold" value={soldRows.length} color={RED} />
-        {soldTotal > 0 && <SummaryBadge label="Sold Amount" value={inrFmt(soldTotal)} color={RED} />}
-        {availableTotal > 0 && <SummaryBadge label="Available Value" value={inrFmt(availableTotal)} color={GREEN} />}
-      </div>
-
       {/* Unit selectors */}
       <div style={{ display: 'flex', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
         <UnitSelect label="Input unit"  value={inputUnit}  onChange={setInputUnit}  accent={TEAL}   units={units} onAddUnit={() => setAddUnitOpen(true)} />
         <UnitSelect label="Output unit" value={outputUnit} onChange={setOutputUnit} accent={ORANGE} units={units} onAddUnit={() => setAddUnitOpen(true)} />
       </div>
 
-      {/* Main spreadsheet */}
-      <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13, minWidth: 1000 }}>
-          <thead>
-            <tr style={{ background: NAVY, color: '#fff' }}>
-              <th style={{ ...th, width: 44 }}>No.</th>
-              <th style={{ ...th, width: 90 }}>Block No</th>
-              <th style={th}>Length<br /><small style={{ fontWeight: 400, opacity: .7 }}>({unitLabel(inputUnit)})</small></th>
-              <th style={th}>Width<br /><small style={{ fontWeight: 400, opacity: .7 }}>({unitLabel(inputUnit)})</small></th>
-              <th style={th}>Thickness</th>
-              <th style={th}>Pieces</th>
-              <th style={{ ...th, background: '#1F3A64' }}>Area ({sym})</th>
-              <th style={{ ...th, background: ORANGE }}>Rate (₹/{sym})</th>
-              <th style={{ ...th, background: ORANGE }}>GST %</th>
-              <th style={{ ...th, background: ORANGE }}>Total (₹)</th>
-              <th style={th}>Status</th>
-              <th style={th}>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, i) => {
-              const calc   = rowCalc[i]
-              const sold   = soldSet.has(i)
-              const rowBg  = sold ? '#FEF2F2' : (i % 2 === 0 ? '#fff' : '#FAFBFC')
-              const strike = sold ? { textDecoration: 'line-through', color: '#94A3B8' } : {}
-              return (
-                <tr key={i} style={{ background: rowBg, opacity: sold ? 0.7 : 1 }}>
-                  <td style={{ ...td, fontWeight: 700, color: sold ? '#94A3B8' : '#64748B', background: sold ? '#FEF2F2' : '#F8FAFC' }}>
-                    {sold ? <Lock size={12} style={{ color: RED, verticalAlign: 'middle' }} /> : null} {i + 1}
-                  </td>
-                  <td style={td}>
-                    {sold
-                      ? <span style={{ ...strike, fontSize: 13 }}>{r.blockNo || '—'}</span>
-                      : <input value={r.blockNo||''} onChange={e => setCell(i,'blockNo',e.target.value)} style={gridInput} placeholder="B-01" />}
-                  </td>
-                  <td style={td}>
-                    {sold
-                      ? <span style={{ ...strike }}>{r.length || '—'}</span>
-                      : <input type="number" value={r.length||''} onChange={e => setCell(i,'length',e.target.value)} style={gridInput} placeholder="0" />}
-                  </td>
-                  <td style={td}>
-                    {sold
-                      ? <span style={{ ...strike }}>{r.width || '—'}</span>
-                      : <input type="number" value={r.width||''} onChange={e => setCell(i,'width',e.target.value)} style={gridInput} placeholder="0" />}
-                  </td>
-                  <td style={td}>
-                    {sold
-                      ? <span style={{ ...strike }}>{r.thickness || '—'}</span>
-                      : <input type="number" value={r.thickness||''} onChange={e => setCell(i,'thickness',e.target.value)} style={gridInput} placeholder="—" />}
-                  </td>
-                  <td style={td}>
-                    {sold
-                      ? <span style={{ ...strike }}>{r.pieces || '1'}</span>
-                      : <input type="number" value={r.pieces||''} onChange={e => setCell(i,'pieces',e.target.value)} style={gridInput} placeholder="1" min="1" />}
-                  </td>
-                  <td style={{ ...td, fontFamily: 'monospace', fontWeight: 700, color: sold ? '#94A3B8' : NAVY, background: sold ? '#FEF2F2' : '#F0F4FF' }}>
-                    <span style={strike}>{calc.sqft || '—'}</span>
-                  </td>
-                  <td style={{ ...td, background: sold ? '#FEF2F2' : '#FFF8F3' }}>
-                    {sold
-                      ? <span style={{ ...strike, fontFamily: 'monospace', color: '#94A3B8' }}>{r.salesRate ? inrFmt(r.salesRate) : '—'}</span>
-                      : <input type="number" value={r.salesRate||''} onChange={e => setCell(i,'salesRate',e.target.value)} style={{ ...gridInput, color: ORANGE }} placeholder="0" />}
-                  </td>
-                  <td style={{ ...td, background: sold ? '#FEF2F2' : '#FFF8F3' }}>
-                    {sold
-                      ? <span style={{ ...strike }}>{r.gstPct}%</span>
-                      : <select value={r.gstPct} onChange={e => setCell(i,'gstPct',Number(e.target.value))} style={{ ...gridInput, cursor: 'pointer', width: 72 }}>
-                          {[0,5,12,18,28].map(v => <option key={v} value={v}>{v}%</option>)}
-                        </select>}
-                  </td>
-                  <td style={{ ...td, fontFamily: 'monospace', fontWeight: 700, color: sold ? '#94A3B8' : ORANGE, background: sold ? '#FEF2F2' : '#FFF8F3' }}>
-                    <span style={strike}>{calc.total > 0 ? inrFmt(calc.total) : '—'}</span>
-                  </td>
-                  {/* Status badge */}
-                  <td style={td}>
-                    {sold
-                      ? <span style={{ display: 'inline-block', padding: '3px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: '#FEE2E2', color: RED }}>
-                          ✗ SOLD
-                        </span>
-                      : <span style={{ display: 'inline-block', padding: '3px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: '#D1FAE5', color: GREEN }}>
-                          Available
-                        </span>}
-                  </td>
-                  {/* Action */}
-                  <td style={td}>
-                    <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
-                      {!sold && (
-                        <button title="Mark as Sold" onClick={() => setConfirmSell(i)} style={{ ...btnRed, padding: '4px 10px', fontSize: 11, gap: 4 }}>
-                          <CheckCircle size={12} /> Sell
-                        </button>
-                      )}
-                      {sold && (
-                        <button title="Undo Sale" onClick={() => setConfirmUndo(i)} style={{ ...btnGhost, padding: '4px 10px', fontSize: 11, gap: 4 }}>
-                          ↩ Undo
-                        </button>
-                      )}
-                      {!sold && (
-                        <button title="Remove row" onClick={() => removeRow(i)} style={{ border: 'none', background: 'none', color: '#CBD5E1', cursor: 'pointer', padding: 4 }}>
-                          <Trash2 size={13} />
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-          <tfoot>
-            <tr style={{ background: '#F8FAFC', borderTop: '2px solid #E2E8F0' }}>
-              <td style={{ ...td, fontWeight: 800 }} colSpan={6}>Totals</td>
-              <td style={{ ...td, fontWeight: 900, fontFamily: 'monospace', color: NAVY, background: '#F0F4FF' }}>{fmtArea(sheetTotal)} {sym}</td>
-              <td style={{ ...td, fontWeight: 800, background: '#FFF8F3' }} colSpan={2}>Grand Total</td>
-              <td style={{ ...td, fontWeight: 900, fontFamily: 'monospace', color: ORANGE, background: '#FFF8F3' }}>{grandTotal > 0 ? inrFmt(grandTotal) : '—'}</td>
-              <td colSpan={2} style={td}></td>
-            </tr>
-          </tfoot>
-        </table>
+      {rows.length === 0 && (
+        <div className="card" style={{ padding: '30px 20px', textAlign: 'center', color: '#94A3B8', fontSize: 13 }}>
+          No slabs yet. Click "Add Row" to add a slab.
+        </div>
+      )}
+
+      {/* One card per block */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        {groups.map(g => {
+          return (
+            <div key={g.blockNo || '__other'} className="card" style={{ padding: 0, overflow: 'hidden', borderRadius: 14, boxShadow: '0 6px 20px rgba(30,45,74,.08)' }}>
+              <BlockHeader blockNo={g.blockNo} stone={blockInfo[g.blockNo]} count={g.idxs.length}>
+                <button type="button" onClick={() => addRow(g.blockNo)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 12px', borderRadius: 9, border: `1.5px solid ${ORANGE}`, background: '#fff', color: ORANGE, fontSize: 12, fontWeight: 800, cursor: 'pointer' }}>
+                  <Plus size={13} /> Add Slab
+                </button>
+              </BlockHeader>
+
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13, minWidth: 720 }}>
+                  <thead>
+                    <tr>
+                      <ColHead label="No." width={56} />
+                      <ColHead label="Slab No" width={120} />
+                      <ColHead label="Length" sub={unitLabel(inputUnit)} theme={COL.length} />
+                      <ColHead label="Width"  sub={unitLabel(inputUnit)} theme={COL.width} />
+                      <ColHead label="Area"   sub={aLbl}                 theme={COL.area} />
+                      <ColHead label="Rate"   sub={`₹ / ${aLbl}`}        theme={COL.rate} />
+                      <ColHead label="Amount" sub="₹"                    theme={COL.amount} />
+                      <ColHead label="" width={64} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {g.idxs.map((i, n) => {
+                      const r = rows[i], calc = rowCalc[i]
+                      const cell = { padding: '13px 12px', textAlign: 'center', borderBottom: '1px solid #F1F5F9' }
+                      return (
+                        <tr key={i} style={{ transition: 'background .15s' }}
+                          onMouseEnter={e => e.currentTarget.style.background = '#FFFAF6'}
+                          onMouseLeave={e => e.currentTarget.style.background = ''}>
+                          <td style={{ ...cell, fontWeight: 700, color: '#94A3B8' }}>{n + 1}</td>
+                          <td style={cell}>
+                            {r.srcSheetId
+                              ? <span style={{ display: 'inline-block', padding: '7px 14px', borderRadius: 20, background: '#F1F5F9', color: '#1E293B', border: '1px solid #E2E8F0', fontWeight: 800, fontSize: 13 }}>Slab {r.slabNo || '—'}</span>
+                              : <CellInput width={90} value={r.slabNo || ''} inputMode="numeric" placeholder="No."
+                                  onChange={e => setCell(i, 'slabNo', e.target.value.replace(/\D/g, ''))} ariaLabel={`Slab number for row ${n + 1}`} />}
+                          </td>
+                          <td style={cell}>
+                            <CellInput theme={COL.length} value={r.length || ''} suffix={unitShort(inputUnit)} onChange={e => setCell(i, 'length', numOnly(e.target.value))} ariaLabel={`Length for slab ${r.slabNo || n + 1}`} />
+                          </td>
+                          <td style={cell}>
+                            <CellInput theme={COL.width} value={r.width || ''} suffix={unitShort(inputUnit)} onChange={e => setCell(i, 'width', numOnly(e.target.value))} ariaLabel={`Width for slab ${r.slabNo || n + 1}`} />
+                          </td>
+                          <td style={cell}>
+                            <Chip theme={COL.area}>{calc.sqft > 0 ? fmtArea(calc.sqft) : '—'}</Chip>
+                          </td>
+                          <td style={cell}>
+                            <CellInput theme={COL.rate} value={r.salesRate || ''} prefix="₹" onChange={e => setCell(i, 'salesRate', numOnly(e.target.value))} ariaLabel={`Rate for slab ${r.slabNo || n + 1}`} />
+                          </td>
+                          <td style={cell}>
+                            <Chip theme={calc.total > 0 ? COL.amount : COL.length} strong>{calc.total > 0 ? inrFmt(calc.total) : '—'}</Chip>
+                          </td>
+                          <td style={cell}>
+                            <button type="button" title="Delete slab" aria-label={`Delete slab ${r.slabNo || n + 1}`} onClick={() => removeRow(i)}
+                              onMouseEnter={e => { e.currentTarget.style.background = '#FEE2E2' }}
+                              onMouseLeave={e => { e.currentTarget.style.background = '#FEF2F2' }}
+                              style={{ width: 32, height: 32, borderRadius: '50%', border: 'none', background: '#FEF2F2', color: RED, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', transition: 'background .15s' }}>
+                              <Trash2 size={14} />
+                            </button>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+
+
+      {/* GST + extra charges (manual) and bill summary */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(280px,360px)', gap: 14, marginTop: 14, alignItems: 'start' }}>
+        <div className="card" style={{ padding: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 12 }}>
+          {[
+            ['GST Amount (₹)', gstAmount, setGstAmount],
+            ['Loading Charge (₹)', loadingCharge, setLoadingCharge],
+            ['Unloading Charge (₹)', unloadingCharge, setUnloadingCharge],
+            ['Transportation (₹)', transportCharge, setTransportCharge],
+            ['Insurance (₹)', insuranceCharge, setInsuranceCharge],
+          ].map(([label, val, set]) => (
+            <div key={label}>
+              <label style={lbl}>{label}</label>
+              <input type="text" inputMode="decimal" style={inputStyle} value={val} onChange={e => set(numOnly(e.target.value))} placeholder="0" aria-label={label} />
+            </div>
+          ))}
+        </div>
+        <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+          <div style={{ fontSize: 14, fontWeight: 800, color: NAVY, marginBottom: 2 }}>Bill Summary</div>
+          {[
+            ['Customer', customer.name],
+            ['Sub Total', inrFmt(grandTotal)],
+            ['GST Amount', inrFmt(gstN)],
+            ['Loading Charge', inrFmt(loadingN)],
+            ['Unloading Charge', inrFmt(unloadingN)],
+            ['Transportation', inrFmt(transportN)],
+            ['Insurance', inrFmt(insuranceN)],
+          ].map(([k, v]) => (
+            <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+              <span style={{ color: '#64748B' }}>{k}</span>
+              <b style={{ color: NAVY, fontFamily: k === 'Customer' ? 'inherit' : 'monospace' }}>{v}</b>
+            </div>
+          ))}
+          <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: `2px solid ${ORANGE}`, paddingTop: 10, marginTop: 4 }}>
+            <b style={{ color: NAVY, fontSize: 14 }}>Final Total</b>
+            <b style={{ color: ORANGE, fontSize: 17, fontFamily: 'monospace' }}>{inrFmt(finalTotal)}</b>
+          </div>
+        </div>
       </div>
 
       {/* Bottom actions */}
       <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
-        <button onClick={addRow}        style={btnTeal}><Plus size={15} /> Add Row</button>
+        <button onClick={() => addRow('')} style={btnTeal}><Plus size={15} /> Add Row</button>
         <button onClick={downloadExcel} style={btnGhost}><Download size={15} /> Download Excel</button>
         <button onClick={save} disabled={saving} style={{ ...btnPrimary, marginLeft: 'auto', opacity: saving ? .7 : 1 }}>
           <Save size={15} /> {saving ? 'Saving…' : 'Save Sheet'}
         </button>
       </div>
-
-      {/* Confirm Sell dialog */}
-      {confirmSell !== null && (
-        <Overlay onClose={() => setConfirmSell(null)}>
-          <div style={{ padding: 24 }}>
-            <div style={{ fontSize: 16, fontWeight: 800, color: '#1E2D4A', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <AlertCircle size={20} color={RED} /> Mark Item {confirmSell + 1} as Sold?
-            </div>
-            <div style={{ fontSize: 13, color: '#64748B', marginBottom: 20 }}>
-              This item will be marked as <b>SOLD</b> and locked. It will no longer appear as available.<br />
-              Block: <b>{rows[confirmSell]?.blockNo || '—'}</b> · Area: <b>{rowCalc[confirmSell]?.sqft || '—'} {sym}</b>
-            </div>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-              <button onClick={() => setConfirmSell(null)} style={btnGhost}>Cancel</button>
-              <button onClick={() => doSell(confirmSell)} style={{ ...btnRed, borderColor: RED }}>
-                <CheckCircle size={14} /> Confirm Sold
-              </button>
-            </div>
-          </div>
-        </Overlay>
-      )}
-
-      {/* Confirm Undo dialog */}
-      {confirmUndo !== null && (
-        <Overlay onClose={() => setConfirmUndo(null)}>
-          <div style={{ padding: 24 }}>
-            <div style={{ fontSize: 16, fontWeight: 800, color: '#1E2D4A', marginBottom: 10 }}>
-              Undo Sale for Item {confirmUndo + 1}?
-            </div>
-            <div style={{ fontSize: 13, color: '#64748B', marginBottom: 20 }}>
-              This will mark the item as Available again.
-            </div>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-              <button onClick={() => setConfirmUndo(null)} style={btnGhost}>Cancel</button>
-              <button onClick={() => doUndo(confirmUndo)} style={btnGreen}>↩ Undo Sale</button>
-            </div>
-          </div>
-        </Overlay>
-      )}
 
       {addUnitOpen && (
         <AddUnitModal onCancel={() => setAddUnitOpen(false)} onAdded={u => { setUnits(allUnits()); setAddUnitOpen(false); if (u?.key) setOutputUnit(u.key) }} />
@@ -1157,14 +1919,472 @@ function SalesSheet({ sheet, customer, onBack, onSaved }) {
   )
 }
 
-function SummaryBadge({ label, value, color }) {
+// ════════════════════════════════════════════════════════════════════════════
+// SALES BILL VIEW — read-only view of a saved sales sheet (grouped by block)
+// ════════════════════════════════════════════════════════════════════════════
+function SalesBillView({ sheet, onBack, onDoc }) {
+  // Staff assigned to handle this sale (saved on the sheet)
+  const [assigned, setAssigned]   = useState(() => stoneApi.get(sheet.id)?.assignedStaff || sheet.assignedStaff || null)
+  const [staffOpen, setStaffOpen] = useState(false)
+  const saveAssignment = (staff) => {
+    const value = staff ? { id: staff._id || staff.id, name: staff.name, mobile: staff.mobile || '', role: staff.role_access || staff.designation || staff.role || '', assignedAt: new Date().toISOString() } : null
+    if (sheet.id) stoneApi.update(sheet.id, { assignedStaff: value })
+    setAssigned(value)
+    setStaffOpen(false)
+  }
+  const meta = materialMeta(sheet.product)
+  const inU  = sheet.inputUnit  || 'inch'
+  const outU = sheet.outputUnit || 'feet'
+  const aLbl = areaLabel(outU)
+  const cust = sheet.customerDetails || { name: sheet.party }
+  const rows = sheet.rows || []
+
+  const lines = rows.map(r => {
+    const area = Number(fmtArea(rowArea(r.length, r.width, inU, outU)))
+    const rate = parseFloat(r.salesRate) || 0
+    return { r, area, rate, amount: +(area * rate).toFixed(2) }
+  })
+  const groups   = groupByBlock(rows)
+  const subTotal = +lines.reduce((a, l) => a + l.amount, 0).toFixed(2)
+  // GST is a saved amount; very old sheets had a % per row
+  const legacyPct = rows.find(r => r.gstPct != null)?.gstPct
+  const gstAmt   = (sheet.gstAmount != null && sheet.gstAmount !== '')
+    ? (parseFloat(sheet.gstAmount) || 0)
+    : +(subTotal * (Number(sheet.gstPct ?? legacyPct) || 0) / 100).toFixed(2)
+  const loading   = parseFloat(sheet.loadingCharge)   || 0
+  const unloading = parseFloat(sheet.unloadingCharge) || 0
+  const transport = parseFloat(sheet.transportCharge) || 0
+  const insurance = parseFloat(sheet.insuranceCharge) || 0
+  const final     = +(subTotal + gstAmt + loading + unloading + transport + insurance).toFixed(2)
+  const stoneNames = blockStoneNames(rows)
+
   return (
-    <div style={{ padding: '8px 14px', borderRadius: 10, border: `1.5px solid ${color}22`, background: `${color}11`, display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: 90 }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: '#64748B', textTransform: 'uppercase', letterSpacing: '.06em' }}>{label}</div>
-      <div style={{ fontSize: 15, fontWeight: 900, color, fontFamily: 'monospace', marginTop: 2 }}>{value}</div>
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <button onClick={onBack} style={btnGhost}><ArrowLeft size={15} /> Go back</button>
+          <div>
+            <div style={{ fontSize: 16, fontWeight: 800, color: '#1E2D4A', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Tag size={18} color={ORANGE} /> <meta.icon size={18} color={meta.color} /> Sales Bill — {cust.name || sheet.party}
+            </div>
+            <div style={{ fontSize: 12, color: '#64748B' }}>{sheetLabel(sheet)} · {fmtDate(sheet.date)}</div>
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          {assigned ? (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '5px 6px 5px 10px', borderRadius: 10, background: '#ECFDF5', border: '1px solid #A7F3D0' }}>
+              <div style={{ width: 26, height: 26, borderRadius: '50%', background: GREEN, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 800 }}>
+                {(assigned.name || '?').charAt(0).toUpperCase()}
+              </div>
+              <div style={{ lineHeight: 1.15 }}>
+                <div style={{ fontSize: 10, fontWeight: 700, color: '#047857', textTransform: 'uppercase', letterSpacing: '.05em' }}>Assigned to</div>
+                <div style={{ fontSize: 13, fontWeight: 800, color: '#064E3B' }}>{assigned.name}</div>
+              </div>
+              <button type="button" onClick={() => setStaffOpen(true)} style={{ ...btnGhost, padding: '5px 9px', fontSize: 11 }}>Change</button>
+            </div>
+          ) : (
+            <button type="button" onClick={() => setStaffOpen(true)} style={{ ...btnGhost, background: '#fff', color: NAVY }}>
+              <UserPlus size={15} /> Assign Staff
+            </button>
+          )}
+          <button onClick={() => onDoc('quotation')} style={btnPrimary}><FileText size={15} /> Quotation</button>
+          <button onClick={() => onDoc('invoice')}   style={btnTeal}><ReceiptText size={15} /> Invoice</button>
+        </div>
+      </div>
+
+      {staffOpen && (
+        <AssignStaffModal
+          current={assigned}
+          onCancel={() => setStaffOpen(false)}
+          onAssign={saveAssignment}
+        />
+      )}
+
+      {/* Customer */}
+      <div className="card" style={{ padding: 16, marginBottom: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 12 }}>
+        {[
+          [<UserCircle size={14} />, 'Customer', cust.name || '—'],
+          [<Phone size={14} />,      'Phone',    cust.phone || '—'],
+          [<MapPin size={14} />,     'Address',  [cust.address, cust.city].filter(Boolean).join(', ') || '—'],
+          [<Calendar size={14} />,   'Date',     fmtDate(sheet.date)],
+        ].map(([icon, k, v]) => (
+          <div key={k} style={{ display: 'flex', gap: 10, padding: '10px 12px', background: '#F8FAFC', borderRadius: 9 }}>
+            <span style={{ color: ORANGE, marginTop: 2 }}>{icon}</span>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: '#64748B' }}>{k}</div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: NAVY, wordBreak: 'break-word' }}>{v}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(260px,320px)', gap: 14, alignItems: 'start' }}>
+        {/* Slabs sold — one card per block */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {groups.length === 0 && <div className="card" style={{ padding: 24, textAlign: 'center', color: '#94A3B8' }}>No items.</div>}
+          {groups.map(g => {
+            const cell = { padding: '13px 12px', textAlign: 'center', borderBottom: '1px solid #F1F5F9' }
+            const us = unitShort(inU)
+            return (
+              <div key={g.blockNo || '__other'} className="card" style={{ padding: 0, overflow: 'hidden', borderRadius: 14, boxShadow: '0 6px 20px rgba(30,45,74,.08)' }}>
+                <BlockHeader blockNo={g.blockNo} stone={stoneNames[g.blockNo]} count={g.idxs.length} />
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13, minWidth: 600 }}>
+                    <thead>
+                      <tr>
+                        <ColHead label="No." width={56} />
+                        <ColHead label="Slab No" width={110} />
+                        <ColHead label="Length" sub={unitLabel(inU)} theme={COL.length} />
+                        <ColHead label="Width"  sub={unitLabel(inU)} theme={COL.width} />
+                        <ColHead label="Area"   sub={aLbl}           theme={COL.area} />
+                        <ColHead label="Rate"   sub={`₹ / ${aLbl}`}  theme={COL.rate} />
+                        <ColHead label="Amount" sub="₹"              theme={COL.amount} />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {g.idxs.map((i, n) => {
+                        const l = lines[i]
+                        return (
+                          <tr key={i} style={{ background: n % 2 ? '#FCFDFE' : '#fff' }}>
+                            <td style={{ ...cell, fontWeight: 700, color: '#94A3B8' }}>{n + 1}</td>
+                            <td style={cell}>
+                              <span style={{ display: 'inline-block', padding: '7px 14px', borderRadius: 20, background: '#F1F5F9', color: '#1E293B', border: '1px solid #E2E8F0', fontWeight: 800, fontSize: 13 }}>
+                                {slabNoOf(l.r) ? `Slab ${slabNoOf(l.r)}` : '—'}
+                              </span>
+                            </td>
+                            <td style={cell}><Chip theme={COL.length}>{l.r.length ? `${l.r.length} ${us}` : '—'}</Chip></td>
+                            <td style={cell}><Chip theme={COL.width}>{l.r.width ? `${l.r.width} ${us}` : '—'}</Chip></td>
+                            <td style={cell}><Chip theme={COL.area}>{fmtArea(l.area)}</Chip></td>
+                            <td style={cell}><Chip theme={COL.rate}>{l.rate ? inrFmt(l.rate) : '—'}</Chip></td>
+                            <td style={cell}><Chip theme={COL.amount} strong>{l.amount ? inrFmt(l.amount) : '—'}</Chip></td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )
+          })}
+          {/* Block-wise summary: Block · Slabs · Sq.Ft × Rate = Amount */}
+          <div style={{ marginTop: -14 }}>
+            <BlockSummaryTable groups={groups} lines={lines} aLbl={aLbl} names={stoneNames} />
+          </div>
+        </div>
+
+        {/* Bill summary */}
+        <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+          <div style={{ fontSize: 14, fontWeight: 800, color: NAVY, marginBottom: 2 }}>Bill Summary</div>
+          {[
+            ['Sub Total', inrFmt(subTotal)],
+            ['GST Amount', inrFmt(gstAmt)],
+            ['Loading Charge', inrFmt(loading)],
+            ['Unloading Charge', inrFmt(unloading)],
+            ['Transportation', inrFmt(transport)],
+            ['Insurance', inrFmt(insurance)],
+          ].map(([k, v]) => (
+            <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+              <span style={{ color: '#64748B' }}>{k}</span>
+              <b style={{ color: NAVY, fontFamily: 'monospace' }}>{v}</b>
+            </div>
+          ))}
+          <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: `2px solid ${ORANGE}`, paddingTop: 10, marginTop: 4 }}>
+            <b style={{ color: NAVY, fontSize: 14 }}>Final Total</b>
+            <b style={{ color: ORANGE, fontSize: 17, fontFamily: 'monospace' }}>{inrFmt(final)}</b>
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}
+
+// Group sales rows by block number, keeping the order blocks first appear in.
+// Rows without a block (added manually) go to a final "Other slabs" group.
+function groupByBlock(rows) {
+  const map = new Map()
+  rows.forEach((r, i) => {
+    const key = (r.blockNo || '').trim()
+    if (!map.has(key)) map.set(key, { blockNo: key, idxs: [] })
+    map.get(key).idxs.push(i)
+  })
+  const groups = [...map.values()]
+  return [...groups.filter(g => g.blockNo), ...groups.filter(g => !g.blockNo)]
+}
+// ════════════════════════════════════════════════════════════════════════════
+// ASSIGN STAFF MODAL — pick one staff member (from Staff Management) for a sale
+// ════════════════════════════════════════════════════════════════════════════
+function AssignStaffModal({ current, onCancel, onAssign }) {
+  const [staff, setStaff]     = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError]     = useState('')
+  const [search, setSearch]   = useState('')
+  const [picked, setPicked]   = useState(current?.id || null)
+
+  useEffect(() => {
+    let alive = true
+    staffManagementApi.list({ limit: 500 })
+      .then(res => {
+        const all = res?.data?.staff || res?.staff || []
+        if (alive) setStaff(Array.isArray(all) ? all : [])
+      })
+      .catch(() => { if (alive) setError('Could not load staff. Please try again.') })
+      .finally(() => { if (alive) setLoading(false) })
+    return () => { alive = false }
+  }, [])
+
+  const q = search.trim().toLowerCase()
+  const list = staff
+    .filter(s => s.is_active !== false)
+    .filter(s => !q || [s.name, s.mobile, s.role_access, s.designation].some(v => (v || '').toLowerCase().includes(q)))
+  const chosen = staff.find(s => (s._id || s.id) === picked)
+
+  return (
+    <Overlay onClose={onCancel} maxWidth={520}>
+      <ModalHeader icon={<UserPlus size={20} color={ORANGE} />} bg="#FFF3EC" title="Assign Staff" sub="Select a staff member to handle this sale" onClose={onCancel} />
+      <div style={{ padding: '14px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ position: 'relative' }}>
+          <Search size={15} color="#94A3B8" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+          <input style={{ ...inputStyle, paddingLeft: 34, background: '#fff' }} value={search} onChange={e => setSearch(e.target.value)}
+            placeholder="Search by name, mobile or role…" aria-label="Search staff" autoFocus />
+        </div>
+
+        <div style={{ maxHeight: 320, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }} role="listbox" aria-label="Staff list">
+          {loading && <div style={{ padding: 24, textAlign: 'center', color: '#94A3B8', fontSize: 13 }}>Loading staff…</div>}
+          {!loading && error && <ErrMsg>{error}</ErrMsg>}
+          {!loading && !error && list.length === 0 && (
+            <div style={{ padding: 24, textAlign: 'center', color: '#94A3B8', fontSize: 13 }}>
+              {staff.length === 0 ? 'No staff yet. Add staff in Staff Management first.' : 'No staff match your search.'}
+            </div>
+          )}
+          {!loading && list.map(s => {
+            const id = s._id || s.id
+            const on = picked === id
+            const role = s.role_access || s.designation || s.role || ''
+            return (
+              <button key={id} type="button" role="option" aria-selected={on} onClick={() => setPicked(id)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', borderRadius: 11, cursor: 'pointer', textAlign: 'left',
+                  border: `2px solid ${on ? ORANGE : '#EEF2F7'}`, background: on ? '#FFF3EC' : '#fff', transition: 'all .15s',
+                }}>
+                <div style={{ width: 38, height: 38, borderRadius: '50%', background: on ? ORANGE : '#F5F5F4', color: on ? '#fff' : GRAPHITE, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 15, flexShrink: 0 }}>
+                  {(s.name || '?').charAt(0).toUpperCase()}
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 14, fontWeight: 800, color: NAVY }}>{s.name}</div>
+                  <div style={{ fontSize: 12, color: '#64748B', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                    {s.mobile && <span><Phone size={11} style={{ verticalAlign: 'middle' }} /> {s.mobile}</span>}
+                    {role && <span style={{ padding: '0 8px', borderRadius: 20, background: '#F5F5F4', fontWeight: 700 }}>{role}</span>}
+                  </div>
+                </div>
+                {on && <CheckCircle size={18} color={ORANGE} />}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+      <div style={{ padding: '14px 20px 18px', borderTop: '1px solid #E8EDF3', display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+        <div>
+          {current && (
+            <button type="button" onClick={() => onAssign(null)} style={{ ...btnGhost, color: RED }}>
+              <X size={14} /> Remove assignment
+            </button>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button type="button" onClick={onCancel} style={btnGhost}>Cancel</button>
+          <button type="button" onClick={() => chosen && onAssign(chosen)} disabled={!chosen} style={{ ...btnPrimary, opacity: chosen ? 1 : .6, cursor: chosen ? 'pointer' : 'not-allowed' }}>
+            <CheckCircle size={15} /> Assign{chosen ? ` ${chosen.name}` : ''}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  )
+}
+
+// Short unit text shown inside input boxes
+const UNIT_SHORT = { inch: 'in', feet: 'ft', meter: 'm', metre: 'm', cm: 'cm', mm: 'mm', yard: 'yd' }
+const unitShort = (u) => UNIT_SHORT[u] || unitLabel(u)
+
+// Compact, rounded number box with an optional prefix (₹) / suffix (in) and an orange focus ring
+// `theme` (from COL) tints the box to match its column colour.
+function CellInput({ value, onChange, prefix, suffix, ariaLabel, theme, color, width = 132, placeholder = '0', inputMode = 'decimal' }) {
+  const [focus, setFocus] = useState(false)
+  const fg = color || theme?.fg || NAVY
+  const ring = ORANGE
+  return (
+    <div style={{
+      display: 'inline-flex', alignItems: 'center', gap: 4, width, height: 40, padding: '0 12px', boxSizing: 'border-box',
+      borderRadius: 10, border: `1.5px solid ${focus ? ring : (theme?.bd || '#E2E8F0')}`, background: focus ? '#fff' : (theme?.bg || '#F8FAFC'),
+      boxShadow: focus ? `0 0 0 3px ${ring}26` : 'none', transition: 'all .15s',
+    }}>
+      {prefix && <span style={{ color: fg, opacity: .6, fontSize: 12, fontWeight: 800 }}>{prefix}</span>}
+      <input type="text" inputMode={inputMode} autoComplete="off" value={value} placeholder={placeholder} aria-label={ariaLabel}
+        onChange={onChange} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+        style={{ flex: 1, minWidth: 0, border: 'none', outline: 'none', background: 'transparent', textAlign: 'center', fontSize: 14, fontWeight: 800, color: fg }} />
+      {suffix && <span style={{ color: fg, opacity: .6, fontSize: 11, fontWeight: 800 }}>{suffix}</span>}
     </div>
   )
 }
+
+// Colour theme per column so Length / Width / Area / Rate / Amount are easy to tell apart
+// Stone look: graphite + orange, with emerald for area (no blue)
+const GRAPHITE    = '#57534E'
+const GRAPHITE_BG = '#FFFFFF'   // clean white header with an orange accent
+const COL = {
+  length: { fg: '#44403C', bg: '#F5F5F4', bd: '#E7E5E4', dot: '#78716C' },
+  width:  { fg: '#44403C', bg: '#F5F5F4', bd: '#E7E5E4', dot: '#78716C' },
+  area:   { fg: '#047857', bg: '#ECFDF5', bd: '#A7F3D0', dot: '#10B981' },
+  rate:   { fg: '#C2410C', bg: '#FFF7ED', bd: '#FED7AA', dot: ORANGE },
+  amount: { fg: '#fff',    bg: 'linear-gradient(135deg,#F26522,#FF8A4C)', bd: 'transparent', dot: ORANGE, solid: true },
+}
+// Small coloured value chip
+function Chip({ theme, children, mono = true, strong = false }) {
+  return (
+    <span style={{
+      display: 'inline-block', minWidth: 88, padding: '8px 16px', borderRadius: 22, boxSizing: 'border-box',
+      background: theme.bg, color: theme.fg, border: `1px solid ${theme.bd}`,
+      boxShadow: theme.solid ? '0 3px 10px rgba(242,101,34,.25)' : 'none',
+      fontFamily: mono ? 'monospace' : 'inherit', fontWeight: strong ? 900 : 700, fontSize: strong ? 15 : 14,
+    }}>{children}</span>
+  )
+}
+// Column header with a coloured dot + unit underneath
+function ColHead({ label, sub, theme, width }) {
+  return (
+    <th style={{ padding: '11px 12px', textAlign: 'center', background: '#F8FAFC', borderBottom: '1px solid #E2E8F0', ...(width ? { width } : {}) }}>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 800, letterSpacing: '.05em', textTransform: 'uppercase', color: theme ? (theme.solid ? ORANGE : theme.fg) : '#64748B' }}>
+        {theme && <span style={{ width: 7, height: 7, borderRadius: '50%', background: theme.dot }} />}
+        {label}
+      </div>
+      {sub && <div style={{ fontSize: 10, fontWeight: 600, color: '#94A3B8', marginTop: 2 }}>{sub}</div>}
+    </th>
+  )
+}
+// Header bar of a block card: Block no · stone name · slab count
+// Everything on ONE line: [icon] Block B-05 | 💎 Granite · white tiles | 1 slab
+function BlockHeader({ blockNo, stone, count, children }) {
+  const sep = <span aria-hidden="true" style={{ width: 1, height: 20, background: '#E2E8F0', flexShrink: 0 }} />
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
+      padding: '12px 18px', background: GRAPHITE_BG, borderBottom: '1px solid #EEF2F7',
+      boxShadow: `inset 4px 0 0 ${ORANGE}`,
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flexWrap: 'wrap' }}>
+        <div style={{ width: 34, height: 34, borderRadius: 9, background: '#FFF3EC', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <Box size={18} color={ORANGE} />
+        </div>
+        <span style={{ fontSize: 16, fontWeight: 900, color: NAVY, whiteSpace: 'nowrap' }}>{blockNo ? `Block ${blockNo}` : 'Other slabs'}</span>
+        {stone && <>{sep}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, color: '#475569', whiteSpace: 'nowrap' }}>
+            <Gem size={14} color={ORANGE} /> {stone}
+          </span>
+        </>}
+        {sep}
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 11px', borderRadius: 20, background: '#F1F5F9', color: '#334155', fontSize: 12, fontWeight: 800, whiteSpace: 'nowrap' }}>
+          <Layers size={12} /> {count} slab{count !== 1 ? 's' : ''}
+        </span>
+      </div>
+      {children}
+    </div>
+  )
+}
+// Stone name ("Granite · Alaska White") for each block, from the purchase sheet the slabs came from
+function blockStoneNames(rows) {
+  const info = {}
+  rows.forEach(r => {
+    const k = (r.blockNo || '').trim()
+    if (!k || info[k] || !r.srcSheetId) return
+    const src = stoneApi.get(r.srcSheetId)
+    if (src) info[k] = [sheetLabel(src), src.name].filter(Boolean).join(' · ')
+  })
+  return info
+}
+
+// Block-wise summary under the block cards: Block · Slabs · Sq.Ft × Rate = Amount
+// `lines[i]` must have { area, amount, rate } for row i.
+// `names` maps block no → tiles/stone name (e.g. "Granite · white tiles").
+function BlockSummaryTable({ groups, lines, aLbl, names = {} }) {
+  if (!groups.length) return null
+  const data = groups.map(g => {
+    const area   = +g.idxs.reduce((a, i) => a + lines[i].area, 0).toFixed(2)
+    const amount = +g.idxs.reduce((a, i) => a + lines[i].amount, 0).toFixed(2)
+    const rates  = [...new Set(g.idxs.map(i => lines[i].rate).filter(r => r > 0))]
+    // One rate for the block → show it; mixed rates → show the average (amount ÷ area)
+    const rate   = rates.length === 1 ? rates[0] : (area > 0 ? +(amount / area).toFixed(2) : 0)
+    return { label: g.blockNo ? `Block ${g.blockNo}` : 'Other slabs', stone: names[g.blockNo] || '', slabs: g.idxs.length, area, rate, mixed: rates.length > 1, amount }
+  })
+  const tot = data.reduce((a, d) => ({ slabs: a.slabs + d.slabs, area: a.area + d.area, amount: a.amount + d.amount }), { slabs: 0, area: 0, amount: 0 })
+  const cell = { padding: '13px 12px', textAlign: 'center', borderBottom: '1px solid #F1F5F9' }
+  const foot = { ...cell, background: '#F8FAFC', borderTop: `2px solid ${ORANGE}`, borderBottom: 'none', fontWeight: 900 }
+
+  return (
+    <div className="card" style={{ padding: 0, overflow: 'hidden', marginTop: 14, borderRadius: 14, boxShadow: '0 6px 20px rgba(30,45,74,.08)' }}>
+      <div style={{ padding: '12px 18px', display: 'flex', alignItems: 'center', gap: 10, background: GRAPHITE_BG, borderBottom: '1px solid #EEF2F7', boxShadow: `inset 4px 0 0 ${ORANGE}` }}>
+        <div style={{ width: 34, height: 34, borderRadius: 9, background: '#FFF3EC', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <Layers size={17} color={ORANGE} />
+        </div>
+        <div style={{ fontSize: 16, fontWeight: 900, color: NAVY }}>Block Summary</div>
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 13, minWidth: 620 }}>
+          <thead>
+            <tr>
+              <th style={{ padding: '11px 14px', textAlign: 'left', background: '#F8FAFC', borderBottom: '1px solid #E2E8F0', fontSize: 11, fontWeight: 800, letterSpacing: '.05em', textTransform: 'uppercase', color: '#64748B' }}>Block / Tiles</th>
+              <ColHead label="Total Slabs" />
+              <ColHead label={aLbl} theme={COL.area} />
+              <ColHead label="" width={30} />
+              <ColHead label="Rate" sub={`₹ / ${aLbl}`} theme={COL.rate} />
+              <ColHead label="Amount" sub="₹" theme={COL.amount} />
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((d, n) => (
+              <tr key={d.label} style={{ background: n % 2 ? '#FCFDFE' : '#fff' }}>
+                <td style={{ ...cell, textAlign: 'left', paddingLeft: 14 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{ width: 30, height: 30, borderRadius: 8, background: '#FFF3EC', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <Box size={15} color={ORANGE} />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 900, color: NAVY }}>{d.label}</div>
+                      {d.stone && <div style={{ fontSize: 12, color: '#64748B', marginTop: 1 }}>{d.stone}</div>}
+                    </div>
+                  </div>
+                </td>
+                <td style={cell}>
+                  <span style={{ display: 'inline-block', minWidth: 34, padding: '6px 12px', borderRadius: 20, background: '#F1F5F9', color: '#1E293B', border: '1px solid #E2E8F0', fontWeight: 800, fontSize: 13 }}>{d.slabs}</span>
+                </td>
+                <td style={cell}><Chip theme={COL.area}>{fmtArea(d.area)}</Chip></td>
+                <td style={{ ...cell, color: '#94A3B8', fontWeight: 800 }}>×</td>
+                <td style={cell}>
+                  <Chip theme={COL.rate}>{d.rate > 0 ? inrFmt(d.rate) : '—'}</Chip>
+                  {d.mixed && <div style={{ fontSize: 10, color: '#94A3B8', marginTop: 3 }}>avg. (mixed rates)</div>}
+                </td>
+                <td style={cell}><Chip theme={COL.amount} strong>{inrFmt(d.amount)}</Chip></td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td style={{ ...foot, textAlign: 'left', paddingLeft: 14, color: NAVY }}>Total ({data.length} block{data.length !== 1 ? 's' : ''})</td>
+              <td style={{ ...foot, color: NAVY }}>{tot.slabs}</td>
+              <td style={{ ...foot, fontFamily: 'monospace', color: NAVY }}>{fmtArea(tot.area)} {aLbl}</td>
+              <td style={foot}></td>
+              <td style={foot}></td>
+              <td style={{ ...foot, fontFamily: 'monospace', color: ORANGE, fontSize: 15 }}>{inrFmt(+tot.amount.toFixed(2))}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+// Slab label for a sales row: saved slab no, else the purchase slab position
+const slabNoOf = (r) => r.slabNo || (r.srcRow != null ? String(r.srcRow + 1) : '')
+// Area label: "Sq.Ft" for feet, otherwise the unit symbol
+const areaLabel = (outU) => (outU || 'feet') === 'feet' ? 'Sq.Ft' : AREA_SYMBOL[outU]
 
 // ════════════════════════════════════════════════════════════════════════════
 // SHEET VIEW  — read-only excel-like view with selection + pricing panel
@@ -1257,6 +2477,16 @@ function SheetView({ sheet, onBack }) {
     w.document.write(html); w.document.close(); w.focus(); w.print()
   }
 
+  // Sales sheets: show the saved bill only (no selection / price calculator)
+  if (sheet.sheetType === 'sales') {
+    return (
+      <>
+        <SalesBillView sheet={sheet} onBack={onBack} onDoc={setDocKind} />
+        {docKind && <SendDocumentModal kind={docKind} sheet={sheet} onClose={() => setDocKind(null)} />}
+      </>
+    )
+  }
+
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
@@ -1276,6 +2506,12 @@ function SheetView({ sheet, onBack }) {
           <button onClick={printSheet}    style={btnGhost}><Printer  size={15} /> Print</button>
         </div>
       </div>
+
+      {sheet.sheetType === 'purchase' && (
+        <div style={{ marginBottom: 18 }}>
+          <PurchaseDetails sheet={sheet} materialLabel={sheetLabel(sheet)} />
+        </div>
+      )}
 
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 16px', background: '#F8FAFC', borderBottom: '1px solid #EEF2F7', gap: 12, flexWrap: 'wrap' }}>
@@ -1512,12 +2748,26 @@ function SendDocumentModal({ kind, sheet: initialSheet, onClose, allSheets = [] 
   if (kind === 'invoice' && sheet) {
     const invoiceItems = sheetRows.filter((_, i) => selectedRows.has(i)).map((r, i) => {
       const qty = Number(fmtArea(rowArea(r.length, r.width, sheet.inputUnit, sheet.outputUnit))) || 0
-      const itemRate = Number(sheet.pricePerUnit) || 0
+      // Sales rate lives per-row on the sheet (₹/area); fall back to any sheet-level rate.
+      const itemRate = parseFloat(r.salesRate) || Number(sheet.pricePerUnit) || 0
       const taxable  = +(qty * itemRate).toFixed(2)
       const gstAmount = +(taxable * 18 / 100).toFixed(2)
-      return { product_name: `${sheetTypeLabel}${sheet.name ? ` · ${sheet.name}` : ''} — Box ${i + 1}`, unit: sym, qty, rate: itemRate, gst_percent: 18, taxable_amount: taxable, gst_amount: gstAmount, total: +(taxable + gstAmount).toFixed(2) }
+      const slab = (r.slabNo || r.slab_no) ? `Slab ${r.slabNo || r.slab_no}` : `Box ${i + 1}`
+      return { product_name: `${sheetTypeLabel}${sheet.name ? ` · ${sheet.name}` : ''} — ${slab}`, hsn_code: '', unit: 'SQF', qty, rate: itemRate, disc: 0, gst_percent: 18, taxable_amount: taxable, gst_amount: gstAmount, total: +(taxable + gstAmount).toFixed(2) }
     })
-    return <StoneInvoiceModal key={sheet.id || sheet.name} onClose={onClose} prefillData={{ customer_name: sheet.party || '', invoice_date: sheet.date || todayISO(), items: invoiceItems, remarks: `Stone Calculation — ${sheetTypeLabel}${sheet.name ? ` · ${sheet.name}` : ''}` }} />
+    const cd = sheet.customerDetails || {}
+    const buyerAddress = [cd.address, cd.city].filter(Boolean).join(', ')
+    return <StoneInvoiceModal key={sheet.id || sheet.name} onClose={onClose} prefillData={{
+      customer_name: cd.name || sheet.party || '',
+      customer_phone: cd.phone || '',
+      customer_email: cd.email || '',
+      gstin: cd.gstin || cd.gst_number || '',
+      billing_address: buyerAddress,
+      shipping_address: buyerAddress,
+      invoice_date: sheet.date || todayISO(),
+      items: invoiceItems,
+      remarks: `Stone Calculation — ${sheetTypeLabel}${sheet.name ? ` · ${sheet.name}` : ''}`,
+    }} />
   }
   if (kind === 'invoice') return <StoneInvoiceModal onClose={onClose} prefillData={null} />
 
@@ -1752,10 +3002,10 @@ function AddUnitModal({ onCancel, onAdded }) {
 // ════════════════════════════════════════════════════════════════════════════
 // SHARED SMALL COMPONENTS
 // ════════════════════════════════════════════════════════════════════════════
-function Overlay({ children, onClose }) {
+function Overlay({ children, onClose, maxWidth = 480, zIndex = 100 }) {
   return (
-    <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(15,22,38,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div onClick={e => e.stopPropagation()} className="card" style={{ width: '100%', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto', padding: 0 }}>
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex, background: 'rgba(15,22,38,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div onClick={e => e.stopPropagation()} className="card" style={{ width: '100%', maxWidth, maxHeight: '90vh', overflowY: 'auto', padding: 0 }}>
         {children}
       </div>
     </div>

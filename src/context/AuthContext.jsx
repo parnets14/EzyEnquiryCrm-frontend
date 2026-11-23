@@ -101,6 +101,34 @@ export function AuthProvider({ children }) {
     }
   }, [])
 
+  /**
+   * Company web-app login — verifies a mobile + demo OTP against the
+   * company-login endpoint and signs the Company Owner in. The issued
+   * token is tied to the owner's company_id, so all data stays scoped.
+   */
+  const loginCompany = useCallback(async (mobile, otp) => {
+    setLoading(true)
+    try {
+      const res = await authService.companyLoginVerifyOtp(mobile, otp)
+      const payload = res?.data || res
+      const tok = payload?.token
+      const u   = payload?.user
+      if (!tok) throw new Error('No token in response')
+      localStorage.setItem('token', tok)
+      localStorage.setItem('user', JSON.stringify(u))
+      localStorage.setItem('isLoggedIn', 'true')
+      setToken(tok)
+      setUser(u)
+      await loadLivePermissions()
+      return { success: true }
+    } catch (err) {
+      const msg = err.response?.data?.message || err.message || 'OTP verification failed.'
+      return { success: false, message: msg }
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
   const updateCurrentUser = useCallback((updates) => {
     setUser(current => {
       const nextUser = { ...(current || {}), ...(updates || {}) }
@@ -129,7 +157,7 @@ export function AuthProvider({ children }) {
   const isLoggedIn = Boolean(token && user)
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, isLoggedIn, login, loginWithOtp, logout, refreshUser, updateCurrentUser }}>
+    <AuthContext.Provider value={{ user, token, loading, isLoggedIn, login, loginWithOtp, loginCompany, logout, refreshUser, updateCurrentUser }}>
       {children}
     </AuthContext.Provider>
   )

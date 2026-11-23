@@ -62,4 +62,70 @@ export const hrApi = {
   // Body: { payment_date, payment_mode, payment_reference? }
   paySalary: (id, data) =>
     api.patch(`/employees/salary/records/${id}/pay`, data).then(r => r.data),
+
+  // Body: { month, year, employee_ids? } — server computes PF/ESI/PT/LOP from attendance.
+  generateSalaries: (data) =>
+    api.post('/employees/salary/records/generate', data).then(r => r.data),
+
+  // Body: { bonus?, tds_deduction?, other_deductions? } — recomputes net pay; blocked once Paid.
+  adjustSalary: (id, data) =>
+    api.patch(`/employees/salary/records/${id}/adjust`, data).then(r => r.data),
+
+  // ── HR & Payroll Settings ───────────────────────────────────
+  getHrSettings: () => api.get('/employees/hr-settings').then(r => r.data),
+  updateHrSettings: (data) => api.put('/employees/hr-settings', data).then(r => r.data),
+
+  // ── HR Dashboard ────────────────────────────────────────────
+  getHrDashboard: () => api.get('/employees/hr-dashboard').then(r => r.data),
+
+  // ── Leave Management ────────────────────────────────────────
+  listLeaveTypes: () => api.get('/employees/leave/types').then(r => r.data),
+  createLeaveType: (data) => api.post('/employees/leave/types', data).then(r => r.data),
+  updateLeaveType: (id, data) => api.put(`/employees/leave/types/${id}`, data).then(r => r.data),
+  deleteLeaveType: (id) => api.delete(`/employees/leave/types/${id}`).then(r => r.data),
+
+  // params: { employee_id?, year? } — without employee_id, returns every employee's balance table.
+  listLeaveBalances: (params = {}) => api.get('/employees/leave/balances', { params }).then(r => r.data),
+
+  // params: { employee_id?, status?, year?, page, limit }
+  listLeaves: (params = {}) => api.get('/employees/leave', { params }).then(r => r.data),
+  // Body: { employee_id, leave_type_id, from_date, to_date, half_day?, reason? }
+  applyLeave: (data) => api.post('/employees/leave', data).then(r => r.data),
+  // Body: { decision: 'Approved' | 'Rejected', note? }
+  decideLeave: (id, data) => api.patch(`/employees/leave/${id}/decision`, data).then(r => r.data),
+  cancelLeave: (id) => api.patch(`/employees/leave/${id}/cancel`).then(r => r.data),
+
+  // ── Onboarding ──────────────────────────────────────────────
+  listOnboarding: () => api.get('/employees/onboarding').then(r => r.data),
+  getOnboarding: (employeeId) => api.get(`/employees/onboarding/${employeeId}`).then(r => r.data),
+  startOnboarding: (employeeId) => api.post('/employees/onboarding', { employee_id: employeeId }).then(r => r.data),
+  // Body: { status: 'Pending'|'Issued'|'Signed'|'Waived', note? }
+  updateOnboardingItem: (employeeId, docCode, data) =>
+    api.patch(`/employees/onboarding/${employeeId}/items/${docCode}`, data).then(r => r.data),
+  deleteOnboarding: (employeeId) => api.delete(`/employees/onboarding/${employeeId}`).then(r => r.data),
+
+  // ── Exit Management ─────────────────────────────────────────
+  // params: { stage? }
+  listExits: (params = {}) => api.get('/employees/exits', { params }).then(r => r.data),
+  getExit: (id) => api.get(`/employees/exits/${id}`).then(r => r.data),
+  // Body: { employee_id, type: 'Resignation'|'Termination', resignation_date, reason?, notice_days?, last_working_day? }
+  initiateExit: (data) => api.post('/employees/exits', data).then(r => r.data),
+  // Body: { reason?, exit_interview_notes?, notice_days?, last_working_day?, asset_return?, other_earnings?, other_recoveries?, leave_encashment_days? }
+  updateExit: (id, data) => api.patch(`/employees/exits/${id}`, data).then(r => r.data),
+  // Body: { payment_reference?, force? }
+  settleExit: (id, data) => api.post(`/employees/exits/${id}/settle`, data).then(r => r.data),
+  withdrawExit: (id) => api.delete(`/employees/exits/${id}`).then(r => r.data),
+}
+
+/**
+ * Employee self-service ("My Space"). These hit /api/staff/my-* and are scoped
+ * to the logged-in user's own HR record — no HR module permission required.
+ */
+export const myApi = {
+  profile:    () => api.get('/staff/my-profile').then(r => r.data),
+  attendance: (params = {}) => api.get('/staff/my-attendance', { params }).then(r => r.data),   // { month, year }
+  salary:     (params = {}) => api.get('/staff/my-salary', { params }).then(r => r.data),       // { month?, year?, page?, limit? }
+  leave:      (params = {}) => api.get('/staff/my-leave', { params }).then(r => r.data),        // { year? } → { balances, leaves }
+  applyLeave: (data) => api.post('/staff/my-leave', data).then(r => r.data),                   // { leave_type_id, from_date, to_date, half_day?, reason? }
+  cancelLeave:(id) => api.patch(`/staff/my-leave/${id}/cancel`).then(r => r.data),
 }

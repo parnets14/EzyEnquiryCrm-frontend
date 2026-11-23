@@ -6,6 +6,7 @@ import Layout from './components/Layout'
 import RequireAccess from './components/RequireAccess'
 import { MODULES } from './config/permissions'
 import Login from './pages/Login'
+import CompanyLogin from './pages/CompanyLogin'
 import Dashboard from './pages/Dashboard'
 import UserManagement from './pages/UserManagement'
 import CompanyRegistration from './pages/CompanyRegistration'
@@ -50,6 +51,14 @@ import SubscriptionSystem from './pages/SubscriptionSystem'
 import QuotationManager from './pages/QuotationManager'
 import InvoiceManagement from './pages/InvoiceManagement'
 import StoneCalculation from './pages/StoneCalculation'
+import PurchaseLedger from './pages/PurchaseLedger'
+import EmployeeDocumentVault from './pages/EmployeeDocumentVault'
+import HrDashboard from './pages/HrDashboard'
+import LeaveManagement from './pages/LeaveManagement'
+import HrSettings from './pages/HrSettings'
+import Onboarding from './pages/Onboarding'
+import ExitManagement from './pages/ExitManagement'
+import MySpace from './pages/MySpace'
 
 import PurchaseDashboard from './pages/PurchaseDashboard'
 import PurchaseRequisition from './pages/PurchaseRequisition'
@@ -88,6 +97,7 @@ function AppRoutes() {
     return (
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/company-login" element={<CompanyLogin />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     )
@@ -96,6 +106,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<Navigate to="/dashboard" replace />} />
+      <Route path="/company-login" element={<Navigate to="/dashboard" replace />} />
       <Route
         path="/"
         element={
@@ -288,8 +299,32 @@ function AppRoutes() {
         {/* ── HR ───────────────────────────────────────── */}
         <Route path="hr/employee-master"
           element={<RequireAccess module={MODULES.EMPLOYEE_MASTER}><EmployeeMasterManagement /></RequireAccess>} />
-        <Route path="hr/employee-management"
-          element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><EmployeeManagement branches={erpCtx.branches || []} employees={employees} {...erpCtx} /></RequireAccess>} />
+        <Route path="hr/employees"
+          element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><EmployeeManagement section="list" branches={erpCtx.branches || []} employees={employees} {...erpCtx} /></RequireAccess>} />
+        <Route path="hr/attendance"
+          element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><EmployeeManagement section="attendance" branches={erpCtx.branches || []} employees={employees} {...erpCtx} /></RequireAccess>} />
+        <Route path="hr/salary"
+          element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><EmployeeManagement section="salary" branches={erpCtx.branches || []} employees={employees} {...erpCtx} /></RequireAccess>} />
+        <Route path="hr/dashboard"
+          element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><HrDashboard /></RequireAccess>} />
+        <Route path="hr/leave"
+          element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><LeaveManagement section="requests" employees={employees} /></RequireAccess>} />
+        <Route path="hr/leave-balances"
+          element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><LeaveManagement section="balances" employees={employees} /></RequireAccess>} />
+        <Route path="hr/leave-types"
+          element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><HrSettings section="leave-types" /></RequireAccess>} />
+        <Route path="hr/settings"
+          element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><HrSettings section="payroll" /></RequireAccess>} />
+        <Route path="hr/onboarding"
+          element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><Onboarding employees={employees} /></RequireAccess>} />
+        <Route path="hr/exit"
+          element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><ExitManagement employees={employees} /></RequireAccess>} />
+        <Route path="me/profile" element={<MySpace section="profile" />} />
+        <Route path="me/leave" element={<MySpace section="leave" />} />
+        <Route path="me/attendance" element={<MySpace section="attendance" />} />
+        <Route path="me/payslips" element={<MySpace section="payslips" />} />
+        {/* Back-compat: the old combined page now lives at /hr/employees */}
+        <Route path="hr/employee-management" element={<Navigate to="/hr/employees" replace />} />
 
         {/* ── Reports ──────────────────────────────────── */}
         <Route path="reports/dashboard-analytics"
@@ -310,6 +345,10 @@ function AppRoutes() {
         {/* ── Tools ────────────────────────────────────── */}
         <Route path="tools/stone-calculation"
           element={<RequireAccess module={MODULES.STONE_CALC}><StoneCalculation /></RequireAccess>} />
+        <Route path="tools/purchase-ledger"
+          element={<RequireAccess module={MODULES.STONE_CALC}><PurchaseLedger /></RequireAccess>} />
+        <Route path="tools/employee-documents"
+          element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><EmployeeDocumentVault employees={employees} /></RequireAccess>} />
         {/* Back-compat: old gradient path → stone calculation */}
         <Route path="tools/gradient-calculation" element={<Navigate to="/tools/stone-calculation" replace />} />
       </Route>

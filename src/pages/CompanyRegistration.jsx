@@ -52,7 +52,7 @@ const BLANK_COMPANY = {
 }
 
 const BLANK_FORM = {
-  name: '', bizType: '', owner: '', mobile: '', email: '',
+  name: '', bizType: 'Wholesaler', owner: '', mobile: '', email: '',
   city: '', state: '', pin: '', gst: '', pan: '', address: '',
   plan: 'Free', status: 'Pending', submittedDate: '',
 }
@@ -83,6 +83,7 @@ export default function CompanyRegistration() {
   // Registration submit state
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
+  const [createdCompanyId, setCreatedCompanyId] = useState(null)
 
   // Open a fresh registration wizard
   const openRegister = () => {
@@ -96,6 +97,7 @@ export default function CompanyRegistration() {
     setOtpTarget('')
     setServerVerifiable(false)
     setSubmitError('')
+    setCreatedCompanyId(null)
     setFormErrors({})
     setTab('register')
   }
@@ -251,6 +253,15 @@ export default function CompanyRegistration() {
   }
   const handleDocUpload = (key, file) => {
     if (!file) return
+    const extension = file.name.split('.').pop()?.toLowerCase()
+    if (!['pdf', 'jpg', 'jpeg', 'png'].includes(extension)) {
+      setFormErrors(prev => ({ ...prev, [key]: 'Choose a PDF, JPG or PNG file.' }))
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setFormErrors(prev => ({ ...prev, [key]: 'Each document must be 5 MB or smaller.' }))
+      return
+    }
     setUploadedDocs(prev => ({ ...prev, [key]: file }))
     setFormErrors(prev => ({ ...prev, [key]: undefined }))
   }
@@ -317,32 +328,43 @@ export default function CompanyRegistration() {
     }
   }
 
-  // ── Submit registration — persists to the backend, then refreshes the queue ──
+  // ── Submit registration and upload the selected KYC files ──
   const submitRegistration = async () => {
     setSubmitting(true)
     setSubmitError('')
-    // Backend expects snake_case fields (see companyController.createCompany)
     const payload = {
-      name:              form.name.trim(),
-      owner_name:        form.owner.trim(),
-      biz_type:          form.bizType || 'Wholesaler',
-      mobile:            form.mobile,
-      email:             form.email.trim(),
-      gst_number:        form.gst.trim(),
-      pan_number:        form.pan.trim(),
-      address:           form.address || '',
-      city:              form.city || '',
-      state:             form.state || '',
-      pin_code:          form.pin || '',
+      name: form.name.trim(),
+      owner_name: form.owner.trim(),
+      biz_type: form.bizType || 'Wholesaler',
+      mobile: form.mobile,
+      email: form.email.trim(),
+      gst_number: form.gst.trim(),
+      pan_number: form.pan.trim(),
+      address: form.address || '',
+      city: form.city || '',
+      state: form.state || '',
+      pin_code: form.pin || '',
       subscription_plan: form.plan || 'Free',
     }
+    let registrationCreated = Boolean(createdCompanyId)
     try {
-      await companyApi.create(payload)
-      // Pull the fresh list from the server so the new company shows in the queue.
+      let companyId = createdCompanyId
+      if (!companyId) {
+        const created = await companyApi.create(payload)
+        companyId = created?.data?._id || created?.data?.company?._id || created?._id
+        if (!companyId) throw new Error('Company was created but its identifier was missing. Please contact support.')
+        registrationCreated = true
+        setCreatedCompanyId(companyId)
+      }
+
+      await companyApi.uploadDocuments(companyId, uploadedDocs)
       await fetchApprovalQueue()
       setRegStep(4)
     } catch (err) {
-      setSubmitError(err?.response?.data?.message || 'Failed to register the company. Please try again.')
+      const message = err?.response?.data?.message || err?.message
+      setSubmitError(registrationCreated
+        ? `Company registration is saved, but the documents could not be uploaded: ${message || 'Please retry.'}`
+        : (message || 'Failed to register the company. Please try again.'))
     } finally {
       setSubmitting(false)
     }
@@ -1158,13 +1180,16 @@ export default function CompanyRegistration() {
                     {formErrors.name && <div className="form-error">{formErrors.name}</div>}
                   </div>
                   <div className="form-group">
-                    <label className="form-label">Business Type <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span></label>
-                    <input
+                    <label className="form-label">Company Type *</label>
+                    <select
                       className="form-control"
-                      placeholder="e.g. Wholesaler, Retailer, Manufacturer…"
                       value={form.bizType}
-                      onChange={e => setForm(p => ({ ...p, bizType: lettersOnly(e.target.value) }))}
-                    />
+                      onChange={e => setForm(p => ({ ...p, bizType: e.target.value }))}
+                      required
+                    >
+                      <option value="Wholesaler">Wholesaler</option>
+                      <option value="Retailer">Retailer</option>
+                    </select>
                   </div>
                 </div>
 
@@ -1304,7 +1329,7 @@ export default function CompanyRegistration() {
                         {uploadedDocs[doc.key]
                           ? <><CheckCircle style={{ width: 20, color: 'var(--success)', flexShrink: 0 }} />
                               <div>
-                                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--success)' }}>Uploaded: {uploadedDocs[doc.key]?.name || uploadedDocs[doc.key]}</div>
+                                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--success)' }}>Selected: {uploadedDocs[doc.key]?.name || uploadedDocs[doc.key]}</div>
                                 <div className="form-hint">Click to replace</div>
                               </div>
                             </>
@@ -1399,7 +1424,7 @@ export default function CompanyRegistration() {
                   style={{ opacity: otpVerified && !submitting ? 1 : 0.5 }}
                   onClick={submitRegistration}
                 >
-                  {submitting ? 'Submitting…' : 'Submit for Approval →'}
+                  {submitting ? 'Submitting…' : createdCompanyId ? 'Retry Document Upload →' : 'Submit for Approval →'}
                 </button>
               </div>
             </>
@@ -1826,14 +1851,17 @@ export default function CompanyRegistration() {
           {/* View Company Modal */}
           {viewCompany && (
             <div className="modal-overlay" onClick={() => setViewCompany(null)}>
-              <div className="modal" style={{ maxWidth: 540 }} onClick={e => e.stopPropagation()}>
-                <div className="modal-header">
-                  <span className="modal-title">Company Details — {viewCompany.id}</span>
+              <div className="modal company-view-modal" onClick={e => e.stopPropagation()}>
+                <div className="modal-header company-view-header">
+                  <div className="company-view-title-block">
+                    <span className="modal-title">Company Details</span>
+                    <span className="company-view-subtitle">{viewCompany.name} <span aria-hidden="true">·</span> {viewCompany.id}</span>
+                  </div>
                   <button className="btn-ghost" onClick={() => setViewCompany(null)}>✕</button>
                 </div>
-                <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div className="modal-body company-view-body">
                   {/* Company Info Grid */}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 20px' }}>
+                  <div className="company-view-info-grid">
                     {[
                       { label: 'Unique Code',   value: viewCompany.code || '—', mono: true },
                       { label: 'Company Name',  value: viewCompany.name },
@@ -1841,49 +1869,42 @@ export default function CompanyRegistration() {
                       { label: 'Business Type', value: viewCompany.bizType || '—' },
                       { label: 'Mobile',        value: viewCompany.mobile },
                       { label: 'Email',         value: viewCompany.email },
-                      { label: 'City',          value: `${viewCompany.city}, ${viewCompany.state}` },
+                      { label: 'City',          value: [viewCompany.city, viewCompany.state].filter(Boolean).join(', ') || '—' },
                       { label: 'PIN Code',      value: viewCompany.pin || '—' },
                       { label: 'GST Number',    value: viewCompany.gst || '— (Not registered)', mono: true },
-                      { label: 'PAN Number',    value: viewCompany.pan, mono: true },
+                      { label: 'PAN Number',    value: viewCompany.pan || '—', mono: true },
                       { label: 'Registered',    value: viewCompany.registered },
                       { label: 'Status',        value: viewCompany.status, badge: statusMeta[viewCompany.status]?.color },
                     ].map(r => (
-                      <div key={r.label}>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, marginBottom: 2 }}>{r.label}</div>
+                      <div className="company-view-field" key={r.label}>
+                        <div className="company-view-field-label">{r.label}</div>
                         {r.badge
                           ? <span className={`badge ${r.badge}`}>{r.value}</span>
                           : r.label === 'Email'
-                            ? <div style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 5 }}>
+                            ? <div className="company-view-field-value company-view-contact">
                                 <Mail style={{ width: 12, color: 'var(--primary)', flexShrink: 0 }} />
                                 <span>{r.value}</span>
                               </div>
                             : r.label === 'Mobile'
-                              ? <div style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 5 }}>
+                              ? <div className="company-view-field-value company-view-contact">
                                   <Phone style={{ width: 12, color: 'var(--primary)', flexShrink: 0 }} />
                                   <span>{r.value}</span>
                                 </div>
                               : r.label === 'Business Type'
-                                ? <span style={{
-                                    fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 20,
-                                    background: 'var(--bg)', border: '1px solid var(--border)',
-                                    color: 'var(--text)', display: 'inline-block',
-                                  }}>{r.value}</span>
-                                : <div style={{ fontSize: 13, fontFamily: r.mono ? 'monospace' : undefined, fontWeight: r.mono ? 600 : 400 }}>{r.value}</div>
+                                ? <span className="company-view-type-pill">{r.value}</span>
+                                : <div className={`company-view-field-value${r.mono ? ' is-mono' : ''}`}>{r.value}</div>
                         }
                       </div>
                     ))}
                   </div>
 
-                  <div className="divider" />
+                  <div className="company-view-divider" />
 
                   {/* Plan — inline editable */}
-                  <div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600, marginBottom: 8 }}>Subscription Plan</div>
-                    <div style={{
-                      padding: '12px 14px', borderRadius: 10,
-                      background: 'var(--bg)', border: '1px solid var(--border)',
-                    }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                  <div className="company-view-section">
+                    <div className="company-view-section-heading">Subscription Plan</div>
+                    <div className="company-view-plan-card">
+                      <div className="company-view-plan-current">
                         <Crown style={{ width: 15, color: 'var(--primary)', flexShrink: 0 }} />
                         <span className={`badge ${PLAN_COLORS[viewCompany.plan]}`} style={{ fontSize: 12 }}>
                           {viewCompany.plan} Plan
@@ -1894,14 +1915,14 @@ export default function CompanyRegistration() {
                             : `₹${SUBSCRIPTION_PLANS.find(p => p.key === viewCompany.plan)?.price.toLocaleString()}/mo`}
                         </span>
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 10 }}>
+                      <div className="company-view-plan-description">
                         {SUBSCRIPTION_PLANS.find(p => p.key === viewCompany.plan)?.description}
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <label style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Change Plan:</label>
+                      <div className="company-view-plan-select-row">
+                        <label>Change Plan</label>
                         <select
                           className="form-control"
-                          style={{ flex: 1, fontSize: 12 }}
+                          style={{ flex: 1, minWidth: 0, fontSize: 12 }}
                           value={viewCompany.plan}
                           onChange={e => {
                             const newPlan = e.target.value
@@ -1919,12 +1940,12 @@ export default function CompanyRegistration() {
                     </div>
                   </div>
 
-                  <div className="divider" />
+                  <div className="company-view-divider" />
 
                   {/* Documents status with image preview + backend URL links */}
                   <div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Uploaded Documents</div>
+                    <div className="company-view-doc-heading">
+                      <div className="company-view-section-heading">Uploaded Documents</div>
                       {(() => {
                         const keys = ['gst','pan','address','biz']
                         const cnt = keys.filter(k => viewCompany.docs?.[k]).length
@@ -1936,7 +1957,7 @@ export default function CompanyRegistration() {
                         )
                       })()}
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div className="company-view-doc-grid">
                       {[
                         { key: 'gst',     label: 'GST Certificate' },
                         { key: 'pan',     label: 'PAN Card' },
@@ -1963,12 +1984,12 @@ export default function CompanyRegistration() {
                             : documentStatus === 'Pending' ? '#FFFBEB' : '#F3F4F6'
 
                         return (
-                          <div key={doc.key} style={{
+                          <div key={doc.key} className="company-view-doc-card" style={{
                             border: `1.5px solid ${uploaded ? '#BBF7D0' : '#FECACA'}`,
                             borderRadius: 10, overflow: 'hidden',
                           }}>
                             {/* Preview area */}
-                            <div style={{
+                            <div className="company-view-doc-preview" style={{
                               height: 90,
                               background: uploaded ? 'linear-gradient(135deg,#F0FDF4,#DCFCE7)' : 'linear-gradient(135deg,#FEF2F2,#FEE2E2)',
                               display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -2002,7 +2023,7 @@ export default function CompanyRegistration() {
                               }}>{uploaded ? '✓' : '✗'}</span>
                             </div>
                             {/* Label + View / Download buttons */}
-                            <div style={{ padding: '8px 10px', background: uploaded ? '#F0FDF4' : '#FFF5F5' }}>
+                            <div className="company-view-doc-info" style={{ background: uploaded ? '#F0FDF4' : '#FFF5F5' }}>
                               <div style={{ fontSize: 11, fontWeight: 700, color: uploaded ? '#059669' : '#DC2626', marginBottom: 3 }}>{doc.label}</div>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                                 <span style={{
@@ -2059,7 +2080,7 @@ export default function CompanyRegistration() {
                     </div>
                   </div>
                 </div>
-                <div className="modal-footer">
+                <div className="modal-footer company-view-footer">
                   {viewCompany.status === 'Approved' && Object.values(viewCompany.documentDetails || {}).some(doc => doc.status === 'Pending') && (
                     <button className="btn btn-success btn-sm" onClick={() => approveDocuments(viewCompany)}>
                       <CheckCircle style={{ width: 13 }} />Approve Updated Documents
