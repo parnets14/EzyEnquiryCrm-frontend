@@ -5,6 +5,8 @@ import {
   Trash2, Download, Pencil, AlertCircle, Plus, Search, Ban, RotateCcw
 } from 'lucide-react'
 import { companyApi } from '../api/companyApi'
+import { PERMISSION_CATALOG } from '../config/permissions'
+import { rolePermissionApi } from '../api/rolePermissionApi'
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 
@@ -110,6 +112,22 @@ export default function CompanyRegistration() {
   const [showRejectModal, setShowRejectModal] = useState(null)
   const [suspendReason, setSuspendReason] = useState('')
   const [showSuspendModal, setShowSuspendModal] = useState(null)
+  // Approve dialog: company being approved + modules the admin has ticked
+  const [approveModal, setApproveModal] = useState(null)
+  const [selectedModules, setSelectedModules] = useState(new Set())
+  const [approving, setApproving] = useState(false)
+  const [approveError, setApproveError] = useState('')
+  // Module list shown in the approve dialog. The backend catalog is the source of
+  // truth (the bundled copy is missing some modules), so replace it once loaded.
+  const [moduleCatalog, setModuleCatalog] = useState(PERMISSION_CATALOG)
+  useEffect(() => {
+    rolePermissionApi.me()
+      .then(res => {
+        const modules = res?.data?.modules || res?.modules
+        if (Array.isArray(modules) && modules.length) setModuleCatalog(modules)
+      })
+      .catch(() => { /* keep the bundled catalog */ })
+  }, [])
   const [editCompany, setEditCompany] = useState(null)
   const [editForm, setEditForm] = useState({})
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(null)
@@ -181,6 +199,7 @@ export default function CompanyRegistration() {
       docs: Object.fromEntries(Object.entries(documentDetails).map(([key, detail]) => [key, detail.submitted])),
       documentDetails,
       docUrls,
+      enabledModules: c.enabled_modules || [],
     }
   }
 
@@ -371,17 +390,44 @@ export default function CompanyRegistration() {
   }
 
   // ── Admin actions — real API ──
-  const approveCompany = async (id) => {
+  // Approving opens a dialog where the admin ticks the modules the company gets.
+  const approveCompany = (id) => {
     const company = allCompanies.find(c => c.id === id || c._id === id)
-    const dbId = company?._id || id
+    if (!company) return
+    setApproveError('')
+    setSelectedModules(new Set(company.enabledModules || []))
+    setApproveModal(company)
+  }
+
+  const toggleModule = (key) => setSelectedModules(prev => {
+    const next = new Set(prev)
+    next.has(key) ? next.delete(key) : next.add(key)
+    return next
+  })
+
+  const toggleCategory = (keys, on) => setSelectedModules(prev => {
+    const next = new Set(prev)
+    keys.forEach(k => (on ? next.add(k) : next.delete(k)))
+    return next
+  })
+
+  const confirmApproval = async () => {
+    if (!approveModal) return
+    if (selectedModules.size === 0) {
+      setApproveError('Tick at least one module for this company.')
+      return
+    }
+    setApproving(true)
+    setApproveError('')
     try {
-      await companyApi.approve(dbId)
-      // Refresh list
+      await companyApi.approve(approveModal._id || approveModal.id, [...selectedModules])
       await fetchApprovalQueue()
-      // Update local mock too
-      setCompanies(prev => prev.map(c => c.id === id ? { ...c, status: 'Approved', reviewedBy: 'Super Admin' } : c))
+      setCompanies(prev => prev.map(c => c.id === approveModal.id ? { ...c, status: 'Approved', reviewedBy: 'Super Admin' } : c))
+      setApproveModal(null)
     } catch (err) {
-      setApiError(err?.response?.data?.message || 'Failed to approve the company. Please try again.')
+      setApproveError(err?.response?.data?.message || 'Failed to approve the company. Please try again.')
+    } finally {
+      setApproving(false)
     }
   }
 
@@ -2214,6 +2260,66 @@ export default function CompanyRegistration() {
               </div>
             </div>
           )}
+
+          {/* Approve — choose module access */}
+          {approveModal && (() => {
+            const ALWAYS_ON = ['dashboard', 'profile', 'notifications']
+            const categories = []
+            for (const mod of moduleCatalog) {
+              if (ALWAYS_ON.includes(mod.key)) continue
+              let group = categories.find(g => g.name === mod.category)
+              if (!group) { group = { name: mod.category, modules: [] }; categories.push(group) }
+              group.modules.push(mod)
+            }
+            const allKeys = categories.flatMap(g => g.modules.map(m => m.key))
+            return (
+              <div className="modal-overlay" onClick={() => !approving && setApproveModal(null)}>
+                <div className="modal" style={{ maxWidth: 640, width: '100%' }} onClick={e => e.stopPropagation()}>
+                  <div className="modal-header">
+                    <span className="modal-title">Approve {approveModal.name} — Select Module Access</span>
+                    <button className="modal-close" onClick={() => setApproveModal(null)} disabled={approving}><X /></button>
+                  </div>
+                  <div className="modal-body" style={{ maxHeight: '60vh', overflowY: 'auto' }}>
+                    <div className="form-hint" style={{ marginBottom: 12 }}>
+                      Tick the modules this company can use. Only these will be visible after they log in with their email and password. Dashboard, My Account and Notifications are always included.
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => toggleCategory(allKeys, true)}>Select all</button>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => toggleCategory(allKeys, false)}>Clear</button>
+                      <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-muted)', alignSelf: 'center' }}>{selectedModules.size} selected</span>
+                    </div>
+                    {categories.map(group => {
+                      const keys = group.modules.map(m => m.key)
+                      const allOn = keys.every(k => selectedModules.has(k))
+                      return (
+                        <div key={group.name} style={{ marginBottom: 14, border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13, cursor: 'pointer', marginBottom: 8 }}>
+                            <input type="checkbox" checked={allOn} onChange={e => toggleCategory(keys, e.target.checked)} />
+                            {group.name}
+                          </label>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 6, paddingLeft: 22 }}>
+                            {group.modules.map(m => (
+                              <label key={m.key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                                <input type="checkbox" checked={selectedModules.has(m.key)} onChange={() => toggleModule(m.key)} />
+                                {m.label}
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    })}
+                    {approveError && <div className="form-error">{approveError}</div>}
+                  </div>
+                  <div className="modal-footer">
+                    <button className="btn btn-secondary" onClick={() => setApproveModal(null)} disabled={approving}>Cancel</button>
+                    <button className="btn btn-success" onClick={confirmApproval} disabled={approving}>
+                      <CheckCircle style={{ width: 13 }} />{approving ? 'Approving…' : 'Approve & Grant Access'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )
+          })()}
 
           {/* Reject Reason Modal */}
           {showRejectModal && (

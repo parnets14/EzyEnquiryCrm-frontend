@@ -184,6 +184,11 @@ export const invoiceApi = {
   get: (id) =>
     api.get(`/invoices/${id}`).then(r => r.data),
 
+  // Printed Tax Invoice (Tally-style) data; id may be an _id or an invoice number
+  taxInvoice: (id) =>
+    api.get(`/invoices/${encodeURIComponent(id)}/tax-invoice`).then(r => r.data),
+  saveTaxInvoiceDetails: (id, details) =>
+    api.patch(`/invoices/${encodeURIComponent(id)}/tax-invoice-details`, details).then(r => r.data),
   // Quick financial summary for dashboard widgets
   getSummary: () =>
     api.get('/invoices/summary').then(r => r.data),

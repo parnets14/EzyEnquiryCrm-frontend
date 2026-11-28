@@ -45,6 +45,25 @@ export const enquiryApi = {
   delete: (id) =>
     api.delete(`/enquiries/${id}`).then(r => r.data),
 
+  // ── New Enquiry: company → authorised products → 60-minute hold → submit → PO ──
+  sellers: () =>
+    api.get('/enquiries/sellers').then(r => r.data),
+  sellerProducts: (companyId) =>
+    api.get(`/enquiries/sellers/${companyId}/products`).then(r => r.data),
+  holdProduct: (productId) =>
+    api.post('/enquiries/holds', { product_id: productId }).then(r => r.data),
+  releaseHold: (holdId) =>
+    api.post(`/enquiries/holds/${holdId}/release`).then(r => r.data),
+  submitProductEnquiry: (data) =>
+    api.post('/enquiries/product-enquiry', data).then(r => r.data),
+  createPurchaseOrder: (id, data = {}) =>
+    api.post(`/enquiries/${id}/purchase-order`, data).then(r => r.data),
+  // Price negotiation: buyer suggests a price, seller (Owner/Manager) approves or rejects.
+  suggestPrice: (id, price, note = '') =>
+    api.post(`/enquiries/${id}/suggest-price`, { price, note }).then(r => r.data),
+  decidePrice: (id, decision, note = '') =>
+    api.post(`/enquiries/${id}/price-decision`, { decision, note }).then(r => r.data),
+
   // Operator-side conversation thread (one message per call).
   listMessages: (id) =>
     api.get(`/enquiries/${id}/messages`).then(r => r.data),

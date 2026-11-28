@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { useAuth } from './context/AuthContext'
+import ForcePasswordChange from './components/ForcePasswordChange'
 import { ErpProvider, useErp } from './context/ErpContext'
 import { AuthProvider } from './context/AuthContext'
 import Layout from './components/Layout'
@@ -10,6 +11,7 @@ import CompanyLogin from './pages/CompanyLogin'
 import Dashboard from './pages/Dashboard'
 import UserManagement from './pages/UserManagement'
 import CompanyRegistration from './pages/CompanyRegistration'
+import PublicCompanyRegistration from './pages/PublicCompanyRegistration'
 import BranchManagement from './pages/BranchManagement'
 import Categories from './pages/Categories'
 import Brands from './pages/Brands'
@@ -47,7 +49,7 @@ import DashboardAnalytics from './pages/DashboardAnalytics'
 import WarehouseManagement from './pages/WarehouseManagement'
 import DocumentManagement from './pages/DocumentManagement'
 import Profile from './pages/Profile'
-import SubscriptionSystem from './pages/SubscriptionSystem'
+import SubscriptionPage from './pages/SubscriptionPage'
 import QuotationManager from './pages/QuotationManager'
 import InvoiceManagement from './pages/InvoiceManagement'
 import StoneCalculation from './pages/StoneCalculation'
@@ -82,7 +84,7 @@ import InventoryReports from './pages/InventoryReports'
 import './index.css'
 
 function AppRoutes() {
-  const { isLoggedIn, logout } = useAuth()
+  const { isLoggedIn, logout, user } = useAuth()
   const erpCtx = useErp()
 
   const {
@@ -98,10 +100,14 @@ function AppRoutes() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/company-login" element={<CompanyLogin />} />
+        <Route path="/company-management/company-registration" element={<PublicCompanyRegistration />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     )
   }
+
+  // First Super Admin sign-in: the environment-provided password must be replaced first.
+  if (user?.must_change_password) return <ForcePasswordChange />
 
   return (
     <Routes>
@@ -138,7 +144,7 @@ function AppRoutes() {
         <Route path="company-management/user-management"
           element={<RequireAccess module={MODULES.USER_MANAGEMENT}><UserManagement users={users} {...erpCtx} /></RequireAccess>} />
         <Route path="company-management/roles-permissions"
-          element={<RequireAccess module={MODULES.ROLE_PERMISSIONS}><RolePermissions /></RequireAccess>} />
+          element={<RequireAccess module={MODULES.ROLE_PERMISSIONS} feature="advanced_roles"><RolePermissions /></RequireAccess>} />
 
         {/* ── Product Management ───────────────────────── */}
         <Route path="product-management/categories"
@@ -240,11 +246,11 @@ function AppRoutes() {
         <Route path="purchase-inventory/inventory-dashboard"
           element={<RequireAccess module={MODULES.INVENTORY_DASHBOARD}><InventoryDashboard inventory={inventory} products={products} warehouses={warehouses} /></RequireAccess>} />
         <Route path="purchase-inventory/unit-conversion"
-          element={<RequireAccess module={MODULES.UNIT_CONVERSION}><UnitConversion products={products} /></RequireAccess>} />
+          element={<RequireAccess module={MODULES.UNIT_CONVERSION} feature="inventory_advanced"><UnitConversion products={products} /></RequireAccess>} />
         <Route path="purchase-inventory/warehouse-management"
           element={<RequireAccess module={MODULES.WAREHOUSES}><WarehouseManagement branches={erpCtx.branches || []} /></RequireAccess>} />
         <Route path="purchase-inventory/rack-bin"
-          element={<RequireAccess module={MODULES.RACK_BIN}><RackBinManagement warehouses={warehouses} /></RequireAccess>} />
+          element={<RequireAccess module={MODULES.RACK_BIN} feature="inventory_advanced"><RackBinManagement warehouses={warehouses} /></RequireAccess>} />
         <Route path="purchase-inventory/opening-stock"
           element={<RequireAccess module={MODULES.OPENING_STOCK}><OpeningStock products={products} warehouses={warehouses} /></RequireAccess>} />
         <Route path="purchase-inventory/inventory-management"
@@ -254,13 +260,13 @@ function AppRoutes() {
         <Route path="purchase-inventory/stock-transfer"
           element={<RequireAccess module={MODULES.STOCK_TRANSFER}><StockTransfer branches={erpCtx.branches || []} transfers={transfers} warehouses={warehouses} products={products} {...erpCtx} /></RequireAccess>} />
         <Route path="purchase-inventory/stock-adjustment"
-          element={<RequireAccess module={MODULES.STOCK_ADJUSTMENT}><StockAdjustmentPage products={products} warehouses={warehouses} inventory={inventory} /></RequireAccess>} />
+          element={<RequireAccess module={MODULES.STOCK_ADJUSTMENT} feature="inventory_advanced"><StockAdjustmentPage products={products} warehouses={warehouses} inventory={inventory} /></RequireAccess>} />
         <Route path="purchase-inventory/damage-breakage"
           element={<RequireAccess module={MODULES.DAMAGE_BREAKAGE}><DamageBreakage products={products} warehouses={warehouses} inventory={inventory} /></RequireAccess>} />
         <Route path="purchase-inventory/batch-lot"
-          element={<RequireAccess module={MODULES.BATCH_LOT}><BatchLotManagement products={products} warehouses={warehouses} inventory={inventory} /></RequireAccess>} />
+          element={<RequireAccess module={MODULES.BATCH_LOT} feature="inventory_advanced"><BatchLotManagement products={products} warehouses={warehouses} inventory={inventory} /></RequireAccess>} />
         <Route path="purchase-inventory/shade-caliber"
-          element={<RequireAccess module={MODULES.SHADE_CALIBER}><ShadeCaliberManagement products={products} warehouses={warehouses} inventory={inventory} /></RequireAccess>} />
+          element={<RequireAccess module={MODULES.SHADE_CALIBER} feature="inventory_advanced"><ShadeCaliberManagement products={products} warehouses={warehouses} inventory={inventory} /></RequireAccess>} />
         <Route path="purchase-inventory/inventory-reports"
           element={<RequireAccess module={MODULES.INVENTORY_REPORTS}><InventoryReports inventory={inventory} products={products} warehouses={warehouses} /></RequireAccess>} />
 
@@ -271,6 +277,7 @@ function AppRoutes() {
           element={<RequireAccess module={MODULES.ORDERS}><OrderManagement branches={erpCtx.branches || []} orders={orders} enquiries={enquiries} products={products} dispatches={dispatches} employees={erpCtx.employees || []} {...erpCtx} /></RequireAccess>} />
         <Route path="marketplace/dispatch-management"
           element={<RequireAccess module={MODULES.DISPATCHES}><DispatchManagement branches={erpCtx.branches || []} dispatches={dispatches} orders={orders} {...erpCtx} /></RequireAccess>} />
+
 
         {/* ── CRM ──────────────────────────────────────── */}
         <Route path="crm/customer-management"
@@ -320,15 +327,15 @@ function AppRoutes() {
         <Route path="hr/exit"
           element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT}><ExitManagement employees={employees} /></RequireAccess>} />
         <Route path="me/profile" element={<MySpace section="profile" />} />
-        <Route path="me/leave" element={<MySpace section="leave" />} />
-        <Route path="me/attendance" element={<MySpace section="attendance" />} />
-        <Route path="me/payslips" element={<MySpace section="payslips" />} />
+        <Route path="me/leave" element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT} planOnly><MySpace section="leave" /></RequireAccess>} />
+        <Route path="me/attendance" element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT} planOnly><MySpace section="attendance" /></RequireAccess>} />
+        <Route path="me/payslips" element={<RequireAccess module={MODULES.EMPLOYEE_MANAGEMENT} planOnly><MySpace section="payslips" /></RequireAccess>} />
         {/* Back-compat: the old combined page now lives at /hr/employees */}
         <Route path="hr/employee-management" element={<Navigate to="/hr/employees" replace />} />
 
         {/* ── Reports ──────────────────────────────────── */}
         <Route path="reports/dashboard-analytics"
-          element={<RequireAccess module={MODULES.DASHBOARD_ANALYTICS}><DashboardAnalytics /></RequireAccess>} />
+          element={<RequireAccess module={MODULES.DASHBOARD_ANALYTICS} feature="reports_advanced"><DashboardAnalytics /></RequireAccess>} />
         <Route path="reports/report-center"
           element={<RequireAccess module={MODULES.REPORT_CENTER}><ReportCenter /></RequireAccess>} />
 
@@ -337,10 +344,10 @@ function AppRoutes() {
           element={<RequireAccess module={MODULES.NOTIFICATIONS}><NotificationSystem notifications={notifications} {...erpCtx} /></RequireAccess>} />
         <Route path="system/document-management"
           element={<RequireAccess module={MODULES.DOCUMENTS}><DocumentManagement /></RequireAccess>} />
-        <Route path="system/subscription"   element={<RequireAccess module={MODULES.SUBSCRIPTION}><SubscriptionSystem /></RequireAccess>} />
+        <Route path="system/subscription"   element={<RequireAccess module={MODULES.SUBSCRIPTION}><SubscriptionPage /></RequireAccess>} />
         <Route path="system/audit-log"      element={<RequireAccess module={MODULES.AUDIT}><AuditLog /></RequireAccess>} />
         <Route path="system/profile"        element={<RequireAccess module={MODULES.PROFILE}><Profile /></RequireAccess>} />
-        <Route path="subscription"          element={<RequireAccess module={MODULES.SUBSCRIPTION}><SubscriptionSystem /></RequireAccess>} />
+        <Route path="subscription"          element={<RequireAccess module={MODULES.SUBSCRIPTION}><SubscriptionPage /></RequireAccess>} />
 
         {/* ── Tools ────────────────────────────────────── */}
         <Route path="tools/stone-calculation"

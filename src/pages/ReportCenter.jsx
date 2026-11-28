@@ -13,8 +13,24 @@ import { profitLossApi } from '../api/financeApi'
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import * as XLSX from 'xlsx'
+import { useNavigate } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
+import { planAllows, hasFeature } from '../config/permissions'
 
 const PAGE_SIZE = 10
+
+// Plan requirement per report: Free = Customer report (basic), Silver+ = standard reports.
+// A report that reads another module's data also needs that module in the plan.
+const REPORT_PLAN = {
+  customer:  {},
+  sales:     { module: 'sales',     feature: 'reports_standard' },
+  purchase:  { module: 'purchases', feature: 'reports_standard' },
+  expense:   { module: 'expenses',  feature: 'reports_standard' },
+  profit:    { module: 'profit_loss', feature: 'reports_standard' },
+  supplier:  { module: 'suppliers', feature: 'reports_standard' },
+  inventory: { module: 'inventory', feature: 'reports_standard' },
+  employee:  { module: 'employees', feature: 'reports_standard' },
+}
 
 // ── Report type config ────────────────────────────────────────
 const REPORT_TYPES = [
@@ -153,7 +169,12 @@ function exportExcel(type, data, label, dateFrom, dateTo) {
 }
 
 export default function ReportCenter() {
-  const [selected,    setSelected]    = useState('sales')
+  const { user } = useAuth()
+  const navigate = useNavigate()
+  const role = user?.role || ''
+  const reportTypes = REPORT_TYPES.filter(r => planAllows(role, REPORT_PLAN[r.key]?.module, REPORT_PLAN[r.key]?.feature))
+  const canExport = hasFeature(role, 'export')   // Excel / PDF export is a Gold+ feature
+  const [selected,    setSelected]    = useState(() => reportTypes[0]?.key || 'customer')
   const [dateFrom,    setDateFrom]    = useState(defaultFrom)
   const [dateTo,      setDateTo]      = useState(defaultTo)
   const [groupBy,     setGroupBy]     = useState('month')
@@ -164,7 +185,7 @@ export default function ReportCenter() {
   const [reportData,  setReportData]  = useState(null)
   const [successMsg,  setSuccessMsg]  = useState('')
 
-  const currentReport = REPORT_TYPES.find(r => r.key === selected)
+  const currentReport = reportTypes.find(r => r.key === selected)
 
   const fetchReport = useCallback(async () => {
     setLoading(true); setError(null); setReportData(null)
@@ -187,6 +208,7 @@ export default function ReportCenter() {
   }, [selected, dateFrom, dateTo, groupBy, empMonth, empYear])
 
   const handleExport = (format) => {
+    if (!canExport) return
     if (!reportData) { fetchReport(); return }
     const label = currentReport?.label || selected
     if (format === 'pdf')   exportPDF(selected, reportData, label, dateFrom, dateTo)
@@ -220,7 +242,7 @@ export default function ReportCenter() {
             <span className="card-title">Reports</span>
           </div>
           <div style={{ padding: '4px 0 8px' }}>
-            {REPORT_TYPES.map(r => {
+            {reportTypes.map(r => {
               const Icon = r.icon
               const active = selected === r.key
               return (
@@ -309,7 +331,15 @@ export default function ReportCenter() {
                   {loading ? 'Loading…' : 'Generate Report'}
                 </button>
 
-                {reportData && (
+                {reportData && !canExport && (
+                  <div style={{ marginLeft: 'auto' }}>
+                    <button className="btn btn-secondary btn-sm" onClick={() => navigate('/system/subscription')}
+                      title="Excel / PDF export is not available in your current plan. Upgrade to access it.">
+                      Export locked — Upgrade Plan
+                    </button>
+                  </div>
+                )}
+                {reportData && canExport && (
                   <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
                     <button className="btn btn-secondary btn-sm" onClick={() => handleExport('pdf')}
                       style={{ display: 'flex', alignItems: 'center', gap: 5 }}>

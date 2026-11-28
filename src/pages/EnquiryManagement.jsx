@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../context/AuthContext'
 import { enquiryApi } from '../api'
 import ShowroomEnquiries from './ShowroomEnquiries'
+import NewProductEnquiryModal from '../components/NewProductEnquiryModal'
+import PriceNegotiation, { isProductEnquiry } from '../components/PriceNegotiation'
 import { enquirySeen } from '../utils/enquirySeen'
 import { Plus, Search, Eye, ArrowRight, ArrowRightLeft, MessageCircle, CheckCircle, X, LayoutList, Sparkles, ScanEye, Reply, Handshake, BadgeCheck, Ban, Package, Trash2, Edit2, Send, DollarSign, Box, Truck, FileText, Clock, CheckCircle2, MapPin, Phone, Mail, Calendar } from 'lucide-react'
 
@@ -33,8 +35,12 @@ const enqIsSentBroadcast = (e, user) =>
   !!e.broadcast_owner_company_id &&
   !!user?.company_id &&
   String(e.broadcast_owner_company_id) === String(user.company_id)
+const enqIsBuyerRow = (e, user) =>
+  !!e.buyer_company_id && !!user?.company_id &&
+  String(e.buyer_company_id) === String(user.company_id) &&
+  String(e.company_id?._id || e.company_id) !== String(user.company_id)
 const enqParty = (e, user) =>
-  enqIsSentBroadcast(e, user) ? (e.company_id?.name || '—') : (e.retailer_name || e.retailer || '')
+  (enqIsSentBroadcast(e, user) || enqIsBuyerRow(e, user)) ? (e.company_id?.name || '—') : (e.retailer_name || e.retailer || '')
 
 // Sent vs Received. The backend tags each row with `direction`, but if a running
 // API pre-dates that field EVERY row would fall through to 'received' and the
@@ -46,6 +52,7 @@ const directionOf = (e, user) => {
   if (!me) return 'received'
   if (e.broadcast_owner_company_id && String(e.broadcast_owner_company_id) === me) return 'sent'
   if (!e.buyer_company_id && String(e.company_id?._id || e.company_id) === me) return 'sent'
+  if (enqIsBuyerRow(e, user)) return 'sent'
   return 'received'
 }
 
@@ -202,7 +209,7 @@ const RETAILER_ROLES   = ['Retailer']
 
 export default function EnquiryManagement({
   enquiries = [], inventory = [], orders = [], products = [], customers = [], branches = [],
-  addEnquiry, updateEnquiry, deleteEnquiry, convertEnquiryToOrder,
+  addEnquiry, updateEnquiry, deleteEnquiry, convertEnquiryToOrder, fetchAll,
 }) {
   const { user } = useAuth()
   const userRole  = user?.role || 'Manager'
@@ -273,6 +280,32 @@ export default function EnquiryManagement({
   const isEditing = !!editEnquiry
 
   const toast = (msg) => { setSuccessMsg(msg); setTimeout(() => setSuccessMsg(''), 4000) }
+
+  // ── New Enquiry: company → authorised products → 60-minute hold → submit ──
+  const [showProductEnquiry, setShowProductEnquiry] = useState(false)
+  const [poBusyId, setPoBusyId] = useState(null)
+  const createPO = async (e) => {
+    if (!window.confirm(`Create a purchase order for ${enqProduct(e) || 'this product'} × ${e.qty} ${e.unit || ''} at ₹${Number(e.approved_price || e.offered_price || e.list_price || 0).toLocaleString('en-IN')}${e.price_status === 'approved' ? ' (approved price)' : ''}?`)) return
+    setPoBusyId(eid(e))
+    try {
+      const res = await enquiryApi.createPurchaseOrder(eid(e))
+      const order = res?.data || res
+      toast(`✓ Purchase order ${order?.order_code || ''} sent to ${e.company_id?.name || 'the seller'}`)
+      await fetchAll?.()
+    } catch (err) {
+      toast(`Error: ${err?.response?.data?.message || 'Could not create the purchase order.'}`)
+    } finally {
+      setPoBusyId(null)
+    }
+  }
+
+  // After a price suggestion / approval: refresh the list and the open detail view.
+  const priceChanged = async () => {
+    await fetchAll?.()
+    if (selected && eid(selected)) {
+      try { const r = await enquiryApi.get(eid(selected)); const fresh = r?.data || r; if (fresh) setSelected(prev => ({ ...prev, ...fresh })) } catch { /* list refresh is enough */ }
+    }
+  }
 
   // ── Reply roster for the selected enquiry ─────────────────────
   // A broadcast is N sibling rows sharing one enq_code, so the panel fetches the
@@ -753,7 +786,7 @@ export default function EnquiryManagement({
             </select>
             {/* Only Retailers / Sales staff can raise new enquiries */}
             {!isRetailer || userRole === 'Retailer' ? (
-              <button className="btn btn-primary" onClick={() => { setShowNewModal(true); setNewForm(EMPTY_FORM); setEnqErrors({}) }}>
+              <button className="btn btn-primary" onClick={() => setShowProductEnquiry(true)}>
                 <Plus />New Enquiry
               </button>
             ) : null}
@@ -800,6 +833,9 @@ export default function EnquiryManagement({
                     <div className="user-name" style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {dirTab === 'sent' ? enqProduct(e) : (e.__group ? `${e.__count} recipients` : enqParty(e, user))}
                     </div>
+                    {dirTab === 'sent' && enqIsBuyerRow(e, user) && (
+                      <div className="user-role">To: {e.company_id?.name || '—'}</div>
+                    )}
                     {dirTab === 'sent'
                       ? (e.__replied > 0
                           ? <div style={{ fontSize: 11, color: '#10b981', fontWeight: 700, marginTop: 2 }}>
@@ -818,7 +854,8 @@ export default function EnquiryManagement({
                   <td style={{ fontWeight: 600, color: 'var(--success)' }}>
                     {e.__group
                       ? (e.offered_price ? `from ₹${Number(e.offered_price).toLocaleString()}` : '—')
-                      : (enqPrice(e) ? `₹${enqPrice(e).toLocaleString()}` : '—')}
+                      : (enqPrice(e) ? `₹${enqPrice(e).toLocaleString()}` : (isProductEnquiry(e) ? '' : '—'))}
+                    {!e.__group && isProductEnquiry(e) && <div style={{ color: 'var(--text)', fontWeight: 400 }}><PriceNegotiation compact enquiry={e} user={user} onChanged={priceChanged} /></div>}
                   </td>
                   <td style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                     {enqDate(e)}
@@ -864,6 +901,11 @@ export default function EnquiryManagement({
                       {isWholesaler && e.status === 'Confirmed' && !enqOrderId(e) && (
                         <button className="btn btn-primary btn-xs" title="Convert to Order" onClick={() => openDetail(e)}>
                           <ArrowRight style={{ width: 13 }} />Order
+                        </button>
+                      )}
+                      {enqIsBuyerRow(e, user) && !enqOrderId(e) && e.price_status !== 'pending' && (['Replied', 'Negotiation', 'Confirmed'].includes(e.status) || e.price_status === 'approved') && (
+                        <button className="btn btn-primary btn-xs" title="Create Purchase Order" disabled={poBusyId === eid(e)} onClick={() => createPO(e)}>
+                          <FileText style={{ width: 13 }} />{poBusyId === eid(e) ? '…' : 'Create PO'}
                         </button>
                       )}
                       {enqOrderId(e) && (
@@ -968,6 +1010,8 @@ export default function EnquiryManagement({
                       </div>
                     </div>
                   </div>
+
+                  <PriceNegotiation enquiry={selected} user={user} onChanged={priceChanged} />
 
                   {/* Spec details (Category, Brand, Size, etc.) parsed from remarks */}
                   {selected.remarks ? (
@@ -1611,6 +1655,18 @@ export default function EnquiryManagement({
       {/* ══════════════════════════════════════════════════════
           NEW ENQUIRY MODAL  (Day 12 — Retailer Enquiry Form)
       ══════════════════════════════════════════════════════ */}
+      {showProductEnquiry && (
+        <NewProductEnquiryModal
+          onClose={() => setShowProductEnquiry(false)}
+          onSubmitted={async (data) => {
+            const sent = data?.enquiries || []
+            if (!data?.failed?.length) setShowProductEnquiry(false)
+            setDirTab('sent')
+            toast(`✓ ${sent.length} enquir${sent.length === 1 ? 'y' : 'ies'} sent to the product owner${sent.length ? ` (${sent.map(q => q.enq_code).join(', ')})` : ''}`)
+            await fetchAll?.()
+          }}
+        />
+      )}
       {showNewModal && (
         <div className="modal-overlay" onClick={() => setShowNewModal(false)}>
           <div className="modal" style={{ maxWidth: 640, borderRadius: 18, overflow: 'hidden', padding: 0 }} onClick={e => e.stopPropagation()}>

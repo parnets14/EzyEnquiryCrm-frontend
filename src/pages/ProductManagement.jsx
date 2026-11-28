@@ -3,6 +3,7 @@ import { Plus, Search, Trash2, Package, Eye, Edit2, X, ChevronDown, RotateCcw, L
 import usePermissions from '../hooks/usePermissions'
 import { useAuth } from '../context/AuthContext'
 import { productApi } from '../api/productApi'
+import api from '../api/index'
 import BulkUploadProducts from '../components/BulkUploadProducts'
 import { companyApi } from '../api/companyApi'
 import { MODULES } from '../config/permissions'
@@ -2184,6 +2185,78 @@ function RecycleBinModal({ onClose, onRestored, canRestore }) {
 }
 
 // ══════════════════════════════════════════════════════════════
+// SHARED DETAILS PICKER — which product details each granted company may see
+// (enforced by the backend; a company with no saved choice sees every detail)
+// ══════════════════════════════════════════════════════════════
+const SHARE_COLUMN_OPTIONS = [
+  { key:'image', label:'Image' }, { key:'code', label:'Product Code' }, { key:'name', label:'Product Name', locked:true },
+  { key:'brand', label:'Brand' }, { key:'category', label:'Category' }, { key:'size', label:'Size / Thickness' },
+  { key:'surface', label:'Surface / Finish' }, { key:'packing', label:'Packing' }, { key:'tax', label:'GST / HSN' },
+  { key:'price', label:'Price' }, { key:'description', label:'Description' }, { key:'stock', label:'Stock' },
+  { key:'owner', label:'Owner' },
+]
+const SHARE_KEYS = SHARE_COLUMN_OPTIONS.map(o => o.key)
+
+function SharedColumnsPicker({ codes, companies, value, onChange }) {
+  const [open, setOpen] = useState(null)
+  if (!codes.length) return null
+  const colsOf = code => value[code] || SHARE_KEYS
+  const nameOf = code => companies.find(c => String(c.company_code || '').trim().toUpperCase() === code)?.name || ''
+  const setFor = (list, key, on) => {
+    const next = { ...value }
+    list.forEach(code => {
+      const cur = new Set(colsOf(code))
+      if (on) cur.add(key); else cur.delete(key)
+      next[code] = SHARE_KEYS.filter(k => cur.has(k))
+    })
+    onChange(next)
+  }
+  const grid = (list) => (
+    <div style={{ display:'grid', gridTemplateColumns:'repeat(3, minmax(0,1fr))', gap:'6px 12px' }}>
+      {SHARE_COLUMN_OPTIONS.map(o => {
+        const n = list.filter(code => colsOf(code).includes(o.key)).length
+        const checked = !!o.locked || n === list.length
+        return (
+          <label key={o.key} style={{ display:'flex', alignItems:'center', gap:6, fontSize:12, cursor: o.locked ? 'default' : 'pointer', color: o.locked ? 'var(--text-muted)' : 'var(--text)' }}>
+            <input type="checkbox" checked={checked} disabled={!!o.locked}
+              ref={el => { if (el) el.indeterminate = !o.locked && n > 0 && n < list.length }}
+              onChange={() => setFor(list, o.key, !checked)}/>
+            {o.label}
+          </label>
+        )
+      })}
+    </div>
+  )
+  return (
+    <div style={{ marginTop:14, border:'1px solid var(--border)', borderRadius:8, padding:12 }}>
+      <div style={{ fontSize:13, fontWeight:700, color:'var(--text)' }}>
+        Details shared {codes.length > 1 ? `with all ${codes.length} selected companies` : `with ${nameOf(codes[0]) || codes[0]}`}
+      </div>
+      <div style={{ fontSize:11, color:'var(--text-muted)', margin:'2px 0 10px' }}>
+        Unticked details stay hidden from {codes.length > 1 ? 'these companies' : 'this company'}. Product name is always shown.
+      </div>
+      {grid(codes)}
+      {codes.length > 1 && (
+        <div style={{ marginTop:12, borderTop:'1px solid var(--border)', paddingTop:8 }}>
+          <div style={{ fontSize:11, color:'var(--text-muted)', marginBottom:4 }}>Different details for one company:</div>
+          {codes.map(code => (
+            <div key={code} style={{ padding:'4px 0' }}>
+              <div style={{ display:'flex', alignItems:'center', gap:8, fontSize:12 }}>
+                <span style={{ fontFamily:'monospace', fontWeight:700 }}>{code}</span>
+                <span style={{ flex:1, minWidth:0, color:'var(--text-muted)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{nameOf(code)}</span>
+                <span style={{ color:'var(--text-muted)' }}>{colsOf(code).length} of {SHARE_KEYS.length}</span>
+                <button type="button" className="btn btn-ghost btn-xs" onClick={() => setOpen(open === code ? null : code)}>{open === code ? 'Done' : 'Customize'}</button>
+              </div>
+              {open === code && <div style={{ padding:'8px 0 4px' }}>{grid([code])}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ══════════════════════════════════════════════════════════════
 // BULK ACCESS MODAL — assign visibility for multiple products at once
 // ══════════════════════════════════════════════════════════════
 function BulkAccessModal({ productIds, products, onClose, onSaved, onError }) {
@@ -2193,6 +2266,8 @@ function BulkAccessModal({ productIds, products, onClose, onSaved, onError }) {
   const [search,        setSearch]        = useState('')
   const [sharedWithAll, setSharedWithAll] = useState(true)
   const [selected,      setSelected]      = useState(new Set())
+  const [cols,          setCols]          = useState({})   // code → shared detail keys
+  const defaultCols = () => SHARE_KEYS
 
   useEffect(() => {
     let alive = true
@@ -2223,6 +2298,7 @@ function BulkAccessModal({ productIds, products, onClose, onSaved, onError }) {
       else next.add(upper)
       return next
     })
+    setCols(c => (c[upper] ? c : { ...c, [upper]: defaultCols(upper) }))
   }
 
   const filtered = companies.filter(c => {
@@ -2240,6 +2316,7 @@ function BulkAccessModal({ productIds, products, onClose, onSaved, onError }) {
       const payload = {
         shared_with_all:       sharedWithAll,
         allowed_company_codes: sharedWithAll ? [] : Array.from(selected),
+        company_columns: sharedWithAll ? {} : Object.fromEntries(Array.from(selected).map(c => [c, cols[c] || defaultCols(c)])),
       }
       // Update all selected products one by one
       await Promise.all(productIds.map(id => productApi.updateAccess(id, payload)))
@@ -2343,6 +2420,8 @@ function BulkAccessModal({ productIds, products, onClose, onSaved, onError }) {
                   {selected.size} company{selected.size !== 1 ? ' companies' : ''} selected
                 </div>
               )}
+
+              <SharedColumnsPicker codes={Array.from(selected)} companies={companies} value={cols} onChange={setCols}/>
             </>
           )}
         </div>
@@ -2372,6 +2451,9 @@ function ProductAccessModal({ product, onClose, onSaved, onError }) {
     const codes = Array.isArray(product?.allowed_company_codes) ? product.allowed_company_codes : []
     return new Set(codes.map(c => String(c || '').trim().toUpperCase()).filter(Boolean))
   })
+  // code → shared detail keys (starts from what was saved on the product)
+  const [cols, setCols] = useState(() => ({ ...(product?.company_columns || {}) }))
+  const defaultCols = (code) => product?.company_columns?.[code] || SHARE_KEYS
 
   useEffect(() => {
     let alive = true
@@ -2403,6 +2485,7 @@ function ProductAccessModal({ product, onClose, onSaved, onError }) {
       else next.add(upper)
       return next
     })
+    setCols(c => (c[upper] ? c : { ...c, [upper]: defaultCols(upper) }))
   }
 
   const filtered = companies.filter(c => {
@@ -2421,6 +2504,7 @@ function ProductAccessModal({ product, onClose, onSaved, onError }) {
       await productApi.updateAccess(product._id || product.id, {
         shared_with_all: sharedWithAll,
         allowed_company_codes: sharedWithAll ? [] : Array.from(selected),
+        company_columns: sharedWithAll ? {} : Object.fromEntries(Array.from(selected).map(c => [c, cols[c] || defaultCols(c)])),
       })
       onSaved?.()
     } catch (e) {
@@ -2514,6 +2598,8 @@ function ProductAccessModal({ product, onClose, onSaved, onError }) {
                   })
                 )}
               </div>
+
+              <SharedColumnsPicker codes={Array.from(selected)} companies={companies} value={cols} onChange={setCols}/>
             </>
           )}
         </div>
@@ -2542,17 +2628,19 @@ export default function ProductManagement({
   //       'external' shows only Wholesaler/Retailer-created products (read-only view).
   mode = 'admin',
 }) {
-  const { canPerform } = usePermissions()
+  const { canPerform, hasFeature } = usePermissions()
   const { user } = useAuth()
   const isSuperAdmin = user?.role === 'Super Admin'
   const mayCreate = canPerform(MODULES.PRODUCTS, 'create')
   const mayEdit = canPerform(MODULES.PRODUCTS, 'edit')
+  const mayDelete = canPerform(MODULES.PRODUCTS, 'delete')
   const mayViewDeleted = canPerform(MODULES.PRODUCTS, 'view_deleted')
   const mayRestore = canPerform(MODULES.PRODUCTS, 'restore')
   const mayExport = canPerform(MODULES.PRODUCTS, 'export')
 
   const [search,       setSearch]       = useState('')
   const [page,         setPage]         = useState(1)
+  const [showAll,      setShowAll]      = useState(false)   // "View all products" toggle
   // Column picker: every field a user can show, in a fixed master list.
   const ALL_COLUMNS = [
     { key:'image',      label:'Image' },
@@ -2642,6 +2730,8 @@ export default function ProductManagement({
   const [filterFinish, setFilterFinish] = useState('')
   const [filterType,   setFilterType]   = useState('')
   const [filterApp,    setFilterApp]    = useState('')
+  const [filterOwner,     setFilterOwner]     = useState('')   // external: product owner company
+  const [filterWarehouse, setFilterWarehouse] = useState('')   // external: warehouse holding stock
   const [showModal,    setShowModal]    = useState(false)
   const [editItem,     setEditItem]     = useState(null)
   const [viewItem,     setViewItem]     = useState(null)
@@ -2689,9 +2779,25 @@ export default function ProductManagement({
 
   useEffect(() => { loadAdminProducts() }, [loadAdminProducts])
 
+  // Partner Products for a company: also the EzyEnquiry admin products the Super Admin gave it access to
+  // (Products â†’ Access). Read-only here; the backend never returns their cost or dealer price.
+  const [grantedProducts, setGrantedProducts] = useState([])
+  useEffect(() => {
+    if (isSuperAdmin || mode !== 'external') return
+    let cancelled = false
+    api.get('/products/for-select', { params: { include_shared: true, limit: 1000 } })
+      .then(res => {
+        const list = res?.data?.data?.products || []
+        if (!cancelled) setGrantedProducts(list.filter(p => p.is_platform_product))
+      })
+      .catch(() => { /* keep own list */ })
+    return () => { cancelled = true }
+  }, [isSuperAdmin, mode])
+
   const rawCatalog = isSuperAdmin
     ? (Array.isArray(adminProducts) ? adminProducts : [])
     : products
+  const partnerGranted = !isSuperAdmin && mode === 'external' ? grantedProducts : []
   // Split the catalogue by who created each product:
   //   'admin'    → Admin-created products only (this is the main Products page)
   //   'external' → Wholesaler / Retailer app products only (separate page)
@@ -2699,7 +2805,7 @@ export default function ProductManagement({
     const t = creatorTypeOf(p)
     const isExternal = t === 'Wholesaler' || t === 'Retailer'
     return mode === 'external' ? isExternal : !isExternal
-  })
+  }).concat(partnerGranted)
   const productTableLoading = isSuperAdmin ? adminLoading : loadingData
   const currentCompanyId = user?.company_id?._id || user?.company_id || ''
   const isOwnedProduct = (product) => {
@@ -2707,7 +2813,7 @@ export default function ProductManagement({
     const ownerCompanyId = product?.company_id?._id || product?.company_id || ''
     return Boolean(currentCompanyId) && String(ownerCompanyId) === String(currentCompanyId)
   }
-  const canManageProduct = (product) => isSuperAdmin || isOwnedProduct(product)
+  const canManageProduct = (product) => !product?.is_platform_product && (isSuperAdmin || isOwnedProduct(product))
 
   const fire = (msg, type = 'success') => {
     setToast({ msg, type })
@@ -2726,14 +2832,47 @@ export default function ProductManagement({
   const uniqueFinish = [...new Set(catalogProducts.map(p => p.finish).filter(Boolean))].sort()
   const uniqueTypes  = [...new Set(catalogProducts.map(p => p.tile_type).filter(Boolean))].sort()
   const uniqueApps   = [...new Set(catalogProducts.map(p => p.application).filter(Boolean))].sort()
+  // ── Owner / warehouse aware filter options (external products page) ──
+  // External products belong to other companies, so their brands, categories and
+  // warehouses are NOT in the admin's own lists. Build the dropdowns from the
+  // products themselves, narrowed to the selected owner.
+  const isExt = mode === 'external'
+  const ownerIdOf = (p) => String(p.company_id?._id || p.company_id || '')
+  const uniqOpts = (list) => {
+    const seen = new Map()
+    list.forEach(o => { if (o.value && o.label && !seen.has(o.value)) seen.set(o.value, o) })
+    return [...seen.values()].sort((a, b) => String(a.label).localeCompare(String(b.label)))
+  }
+  const scopedProducts = (isExt && filterOwner) ? catalogProducts.filter(p => ownerIdOf(p) === filterOwner) : catalogProducts
+  const ownerOpts = isExt ? uniqOpts(catalogProducts.map(p => ({
+    value: ownerIdOf(p),
+    label: p.company_id?.name ? `${p.company_id.name}${p.company_id.company_code ? ` (${p.company_id.company_code})` : ''}` : '',
+  }))) : []
+  // Only brands that at least one listed product actually uses (no empty brands in the filter).
+  const brandNameById = new Map(brands.map(b => [String(b._id || b.id), b.name]))
+  const brandOpts = uniqOpts(scopedProducts.map(p => {
+    const id = String(p.brand_id?._id || p.brand_id || '')
+    return { value: id, label: p.brand_id?.name || brandNameById.get(id) || p.brand_name || '' }
+  }))
+  const catOpts = isExt
+    ? uniqOpts(scopedProducts.map(p => ({ value: String(p.category_id?._id || p.category_id || ''), label: p.category_id?.name || p.category_name || '' })))
+    : topLevelCats.map(c => ({ value: c._id || c.id, label: c.name }))
+  const subOpts = isExt
+    ? uniqOpts(scopedProducts
+        .filter(p => String(p.category_id?._id || p.category_id || '') === filterCat)
+        .map(p => ({ value: String(p.sub_category_id?._id || p.sub_category_id || ''), label: p.sub_category_id?.name || p.sub_category_name || '' })))
+    : filteredSubs.map(s => ({ value: s._id || s.id, label: s.name }))
+  const warehouseOpts = isExt
+    ? uniqOpts(scopedProducts.flatMap(p => (p.warehouses || []).map(w => ({ value: String(w._id), label: w.name || w.warehouse_code || '' }))))
+    : []
 
   const activeFilters = [filterBrand, filterCat, filterSubCat, filterStatus,
-    filterSize, filterFinish, filterType, filterApp].filter(Boolean).length
+    filterSize, filterFinish, filterType, filterApp, filterOwner, filterWarehouse].filter(Boolean).length
 
   const clearAll = () => {
     setSearch(''); setFilterBrand(''); setFilterCat(''); setFilterSubCat('')
     setFilterStatus(''); setFilterSize(''); setFilterFinish('')
-    setFilterType(''); setFilterApp('')
+    setFilterType(''); setFilterApp(''); setFilterOwner(''); setFilterWarehouse('')
   }
 
   const filtered = catalogProducts.filter(p => {
@@ -2760,18 +2899,21 @@ export default function ProductManagement({
     if (filterFinish && (p.finish ||'').toLowerCase() !== filterFinish.toLowerCase()) return false
     if (filterType   && (p.tile_type   ||'').toLowerCase() !== filterType.toLowerCase())   return false
     if (filterApp    && (p.application ||'').toLowerCase() !== filterApp.toLowerCase())    return false
+    if (filterOwner  && String(p.company_id?._id || p.company_id || '') !== filterOwner) return false
+    if (filterWarehouse && !(p.warehouses || []).some(w => String(w._id) === filterWarehouse)) return false
     return true
   })
 
   // ── Pagination (10 rows per page) ──────────────────────────
   const total       = filtered.length
-  const totalPages  = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const pageSize    = showAll ? Math.max(total, 1) : PAGE_SIZE
+  const totalPages  = Math.max(1, Math.ceil(total / pageSize))
   const safePage    = Math.min(page, totalPages)
-  const paged       = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+  const paged       = filtered.slice((safePage - 1) * pageSize, safePage * pageSize)
 
   // Reset to the first page whenever the search text or any filter changes,
   // so the user never lands on an out-of-range page after narrowing results.
-  useEffect(() => { setPage(1) }, [search, filterBrand, filterCat, filterSubCat, filterStatus, filterSize, filterFinish, filterType, filterApp])
+  useEffect(() => { setPage(1) }, [search, filterBrand, filterCat, filterSubCat, filterStatus, filterSize, filterFinish, filterType, filterApp, filterOwner, filterWarehouse])
 
   // ── Bulk "Select All" helpers ──────────────────────────────
   // Selects every product currently shown after filters (across all pages).
@@ -2829,6 +2971,7 @@ export default function ProductManagement({
   const openView   = async (p) => {
     // Show modal immediately with list data, then fetch full details
     setViewItem(p)
+    if (p?.is_platform_product) return   // shared admin product: the list row is all this company may see
     setViewLoading(true)
     try {
       const id  = p._id || p.id
@@ -2976,7 +3119,7 @@ export default function ProductManagement({
               <Trash2 size={14} style={{ color:'var(--danger)' }}/> Recycle Bin
             </button>
           )}
-          {mode !== 'external' && (
+          {mode !== 'external' && hasFeature('bulk_import') && (
             <button className="btn btn-secondary" onClick={() => setShowBulk(true)} style={{ gap:6 }}>
               <Upload size={14}/> Import (Excel / PDF)
             </button>
@@ -3094,15 +3237,25 @@ export default function ProductManagement({
           {/* Filters label */}
           <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', flexShrink: 0 }}>Filters:</span>
 
+          {isExt && (
+            <FS val={filterOwner} setVal={v => { setFilterOwner(v); setFilterBrand(''); setFilterCat(''); setFilterSubCat(''); setFilterWarehouse('') }} ph="Owner"
+              opts={ownerOpts} />
+          )}
+
           <FS val={filterBrand} setVal={setFilterBrand} ph="Brand"
-            opts={brands.map(b => ({ value: b._id || b.id, label: b.name }))} />
+            opts={brandOpts} />
 
           <FS val={filterCat} setVal={v => { setFilterCat(v); setFilterSubCat('') }} ph="Category"
-            opts={topLevelCats.map(c => ({ value: c._id || c.id, label: c.name }))} />
+            opts={catOpts} />
 
           {filterCat && (
             <FS val={filterSubCat} setVal={setFilterSubCat} ph="Subcategory"
-              opts={filteredSubs.map(s => ({ value: s._id || s.id, label: s.name }))} />
+              opts={subOpts} />
+          )}
+
+          {isExt && (
+            <FS val={filterWarehouse} setVal={setFilterWarehouse} ph="Warehouse"
+              opts={warehouseOpts} />
           )}
 
           <FS val={filterStatus} setVal={setFilterStatus} ph="Status"
@@ -3144,14 +3297,16 @@ export default function ProductManagement({
         {activeFilters > 0 && (
           <div style={{ padding: '8px 16px', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginRight: 2 }}>Active:</span>
-            {filterBrand  && chipX(`Brand: ${brands.find(b => (b._id || b.id) === filterBrand)?.name || filterBrand}`,          () => setFilterBrand(''))}
-            {filterCat    && chipX(`Category: ${topLevelCats.find(c => (c._id || c.id) === filterCat)?.name || filterCat}`,     () => { setFilterCat(''); setFilterSubCat('') })}
-            {filterSubCat && chipX(`Sub: ${filteredSubs.find(s => (s._id || s.id) === filterSubCat)?.name || filterSubCat}`,    () => setFilterSubCat(''))}
+            {filterOwner  && chipX(`Owner: ${ownerOpts.find(o => o.value === filterOwner)?.label || filterOwner}`, () => { setFilterOwner(''); setFilterBrand(''); setFilterCat(''); setFilterSubCat(''); setFilterWarehouse('') })}
+            {filterBrand  && chipX(`Brand: ${brandOpts.find(o => o.value === filterBrand)?.label || filterBrand}`,          () => setFilterBrand(''))}
+            {filterCat    && chipX(`Category: ${catOpts.find(o => o.value === filterCat)?.label || filterCat}`,     () => { setFilterCat(''); setFilterSubCat('') })}
+            {filterSubCat && chipX(`Sub: ${subOpts.find(o => o.value === filterSubCat)?.label || filterSubCat}`,    () => setFilterSubCat(''))}
             {filterStatus && chipX(`Status: ${filterStatus}`,   () => setFilterStatus(''))}
             {filterSize   && chipX(`Size: ${filterSize}`,       () => setFilterSize(''))}
             {filterFinish && chipX(`Finish: ${filterFinish}`,   () => setFilterFinish(''))}
             {filterType   && chipX(`Type: ${filterType}`,       () => setFilterType(''))}
             {filterApp    && chipX(`Area: ${filterApp}`,        () => setFilterApp(''))}
+            {filterWarehouse && chipX(`Warehouse: ${warehouseOpts.find(o => o.value === filterWarehouse)?.label || filterWarehouse}`, () => setFilterWarehouse(''))}
           </div>
         )}
       </div>
@@ -3169,6 +3324,20 @@ export default function ProductManagement({
             </span>
           </span>
           <div style={{ display:'flex', alignItems:'center', gap:10, flexWrap:'wrap' }}>
+            {/* View all products on one page / back to 10 per page */}
+            <button
+              type="button"
+              onClick={() => { setShowAll(v => !v); setPage(1) }}
+              style={{
+                display:'inline-flex', alignItems:'center', gap:6, fontSize:12.5, fontWeight:700,
+                padding:'6px 12px', borderRadius:6, cursor:'pointer', whiteSpace:'nowrap',
+                border:'1px solid #FD5C02',
+                background: showAll ? '#FD5C02' : '#FFF3EC',
+                color: showAll ? '#fff' : '#FD5C02',
+              }}
+            >
+              {showAll ? `Showing all ${total} · Show 10 per page` : `View All Products (${total})`}
+            </button>
             {/* Row height — drag to make rows taller / shorter (like Excel) */}
             <div
               onMouseDown={startRowResize}
@@ -3324,7 +3493,8 @@ export default function ProductManagement({
             justify-content: center; align-items: center; text-align: center; margin: 0 auto;
           }
           /* smaller "x" separator in the Size value (e.g. 600x1200x9MM) */
-          .pm-compact td .pm-x { font-size: 9px !important; font-weight: 700 !important; color: #64748B !important; margin: 0 1px; }
+          .pm-compact td .pm-x { font-size: 12px !important; font-weight: 800 !important; color: #000 !important; margin: 0 !important; }
+          .pm-compact td .pm-box.pm-size { gap: 0 !important; }
           .pm-compact th { font-family: Arial, Helvetica, sans-serif; text-align: center !important; }
           .pm-compact td:first-child { border-left: 1px solid #C7CFDA !important; }
           .pm-compact tbody tr:first-child td { border-top: 1px solid #C7CFDA !important; }
@@ -3452,13 +3622,12 @@ export default function ProductManagement({
                         }}
                       />
                     </td>
-                    <td><span className="pm-idx">{(safePage - 1) * PAGE_SIZE + i + 1}</span></td>
+                    <td><span className="pm-idx">{(safePage - 1) * pageSize + i + 1}</span></td>
 
                     {/* Columns rendered in the user-chosen order */}
                     {columnOrder.map(key => {
                       const align = COL_ALIGN[key]
                       const tdProps = {
-                        key,
                         className: align === 'right' ? 'col-right' : undefined,
                         style: {
                           ...(align === 'center' ? { textAlign:'center' } : {}),
@@ -3474,7 +3643,7 @@ export default function ProductManagement({
                           break
                         case 'code':   content = <span className="pm-code">{p.code || '—'}</span>; break
                         case 'name':   content = <span className="pm-name">{p.name || '—'}</span>; break
-                        case 'owner':  content = <span className="pm-box" style={{ maxWidth:150, overflow:'hidden', textOverflow:'ellipsis', display:'inline-block' }} title={owner?.name || 'Own company'}>{owner?.name || 'Own company'}</span>; break
+                        case 'owner':  content = <span className="pm-box" style={{ maxWidth:150, overflow:'hidden', textOverflow:'ellipsis', display:'inline-block' }} title={owner?.name || (p.is_platform_product ? '' : 'Own company')}>{owner?.name || (p.is_platform_product ? '—' : 'Own company')}</span>; break
                         case 'ownerCode':  content = boxOr(owner?.company_code); break
                         case 'ownerType':  content = boxOr(owner?.biz_type); break
                         case 'addedBy':    content = boxOr(creatorName || (addedBy !== 'Unknown' ? addedBy : '')); break
@@ -3483,7 +3652,7 @@ export default function ProductManagement({
                         case 'collection': content = boxOr(p.collection); break
                         case 'size':
                           content = sizeVal
-                            ? <span className="pm-box">{sizeVal.split('x').map((part, pi, arr) => (
+                            ? <span className="pm-box pm-size">{sizeVal.split('x').map((part, pi, arr) => (
                                 <span key={pi}>{part}{pi < arr.length - 1 && <span className="pm-x">x</span>}</span>
                               ))}</span>
                             : dash
@@ -3529,7 +3698,7 @@ export default function ProductManagement({
                         }
                         default:           content = dash
                       }
-                      return <td {...tdProps}>{content}</td>
+                      return <td key={key} {...tdProps}>{content}</td>
                     })}
 
                     {/* Actions */}
@@ -3650,6 +3819,31 @@ export default function ProductManagement({
                 {saving ? 'Discontinuing…' : 'Discontinue'}
               </button>
             )}
+            {mode !== 'external' && mayDelete && (
+              <button
+                className="btn btn-sm"
+                style={{ background:'#7F1D1D', color:'#fff', gap:6, fontWeight:700 }}
+                disabled={saving}
+                onClick={async () => {
+                  const toDelete = catalogProducts.filter(p => selectedIds.has(p._id || p.id) && canManageProduct(p))
+                  if (!toDelete.length) return fire('Select products you can manage.', 'error')
+                  if (!window.confirm(`Delete ${toDelete.length} selected product${toDelete.length === 1 ? '' : 's'}?`)) return
+                  setSaving(true)
+                  let done = 0, failed = 0
+                  try {
+                    for (const product of toDelete) {
+                      try { await productApi.delete(product._id || product.id); done++ }
+                      catch { failed++ }
+                    }
+                    if (isSuperAdmin) await loadAdminProducts?.(); else await fetchAll?.()
+                    setSelectedIds(new Set())
+                    fire(failed ? `${done} deleted, ${failed} failed` : `${done} product${done === 1 ? '' : 's'} deleted`, failed ? 'error' : 'success')
+                  } finally { setSaving(false) }
+                }}
+              >
+                <Trash2 size={14}/> {saving ? 'Deleting…' : 'Delete'}
+              </button>
+            )}
             <button
               className="btn btn-sm"
               style={{ background:'#F26522', color:'#fff', gap:6, fontWeight:700 }}
@@ -3666,11 +3860,19 @@ export default function ProductManagement({
             </button>
           </div>
         )}
-        {totalPages > 1 && (
+        {total > 0 && (
           <div className="pagination">
             <span className="pagination-info">
-              {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, total)} of {total}
+              {showAll ? `Showing all ${total}` : `${(safePage - 1) * pageSize + 1}–${Math.min(safePage * pageSize, total)} of ${total}`}
             </span>
+            <button
+              className={`pagination-btn${showAll ? ' active' : ''}`}
+              style={{ width: 'auto', padding: '0 12px', fontWeight: 600, whiteSpace: 'nowrap' }}
+              onClick={() => { setShowAll(v => !v); setPage(1) }}
+            >
+              {showAll ? 'Show 10 per page' : 'View All Products'}
+            </button>
+            {!showAll && <>
             <button className="pagination-btn" disabled={safePage === 1} onClick={() => setPage(p => Math.max(1, p - 1))}>
               <ChevronLeft size={13} />
             </button>
@@ -3685,6 +3887,7 @@ export default function ProductManagement({
             <button className="pagination-btn" disabled={safePage === totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>
               <ChevronRight size={13} />
             </button>
+            </>}
           </div>
         )}
       </div>

@@ -81,15 +81,68 @@ export const ROLE_VIEW_MODULES = {
 }
 
 let _override = null
+// Subscription summary from GET /role-permissions/me (null for Super Admin / not loaded).
+// This is the single frontend source of truth for what the company's plan includes;
+// the backend enforces the same rules independently.
+let _subscription = null
+let _subscriptionLoaded = false
 const _listeners = new Set()
 
-export function setLivePermissions(map) {
+const notify = () => _listeners.forEach(listener => { try { listener() } catch { /* no-op */ } })
+
+export function setLivePermissions(map, subscription = null) {
   _override = map && typeof map === 'object' ? structuredClone(map) : null
-  _listeners.forEach(listener => { try { listener() } catch { /* no-op */ } })
+  _subscription = subscription && typeof subscription === 'object' ? { ...subscription } : null
+  _subscriptionLoaded = Boolean(_override)
+  notify()
 }
 
 export function clearLivePermissions() {
-  setLivePermissions(null)
+  _override = null
+  _subscription = null
+  _subscriptionLoaded = false
+  notify()
+}
+
+// ── Subscription helpers (plan-based access) ───────────────────────────
+export const UPGRADE_MESSAGE =
+  'This feature is not available in your current subscription plan. Please upgrade your subscription to access this feature.'
+export const EXPIRED_MESSAGE =
+  'Your subscription has expired. Please renew or upgrade your plan to continue using this feature.'
+
+export function getSubscription() { return _subscription }
+
+/** True once permissions + subscription have been loaded (Super Admin is never plan-limited). */
+export function isSubscriptionReady(role) {
+  return role === 'Super Admin' || _subscriptionLoaded
+}
+
+export function isSubscriptionExpired() {
+  return Boolean(_subscription && (_subscription.is_expired || _subscription.status === 'Expired'))
+}
+
+/** Does the company's plan include this module? Super Admin: always. */
+export function planAllowsModule(role, moduleKey) {
+  if (role === 'Super Admin' || !moduleKey) return true
+  if (!_subscription) return false
+  return Array.isArray(_subscription.enabled_modules) && _subscription.enabled_modules.includes(moduleKey)
+}
+
+/** Does the plan include this sub-module feature flag (e.g. 'export', 'inventory_advanced')? */
+export function hasFeature(role, feature) {
+  if (role === 'Super Admin' || !feature) return true
+  if (!_subscription) return false
+  return Array.isArray(_subscription.features) && _subscription.features.includes(feature)
+}
+
+/** Plan check for a nav item / route: module and (optional) feature. */
+export function planAllows(role, moduleKey, feature) {
+  return planAllowsModule(role, moduleKey) && hasFeature(role, feature)
+}
+
+/** Usage limit for the plan; 0 = unlimited. */
+export function planLimit(kind) {
+  return Number(_subscription?.limits?.[kind] || 0)
 }
 
 export function onPermissionsChange(listener) {
@@ -110,8 +163,10 @@ export function canPerform(role, moduleKey, actionKey = 'view') {
     return false
   }
 
-  // Before live permissions load, expose only SOP-default page visibility.
+  // Before live permissions load, expose only SOP-default page visibility,
+  // and only for modules the plan includes (nothing until the plan has loaded).
   if (actionKey !== 'view') return false
+  if (!planAllowsModule(role, moduleKey)) return false
   const allowed = ROLE_VIEW_MODULES[role]
   return allowed === '*' || Array.isArray(allowed) && allowed.includes(moduleKey)
 }

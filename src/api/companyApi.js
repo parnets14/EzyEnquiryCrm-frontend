@@ -38,8 +38,18 @@ export const companyApi = {
     api.delete(`/companies/${id}`).then(r => r.data),
 
   // ── Approve company (Super Admin only) ───────────────────
-  approve: (id) =>
-    api.patch(`/companies/${id}/approve`).then(r => r.data),
+  // enabled_modules: module keys the company is allowed to use.
+  approve: (id, enabled_modules) =>
+    api.patch(`/companies/${id}/approve`, enabled_modules ? { enabled_modules } : {}).then(r => r.data),
+
+  // ── Public self-service sign-up (no login needed) ─────────
+  // fields: text values; files: { gst, pan, address, biz } File objects.
+  publicRegister: (fields = {}, files = {}) => {
+    const formData = new FormData()
+    Object.entries(fields).forEach(([key, value]) => formData.append(key, value ?? ''))
+    Object.entries(files).forEach(([key, file]) => { if (file) formData.append(key, file) })
+    return api.post('/auth/register-company', formData, { headers: { 'Content-Type': undefined } }).then(r => r.data)
+  },
 
   // ── Reject company (Super Admin only) ────────────────────
   reject: (id, reject_reason = '') =>

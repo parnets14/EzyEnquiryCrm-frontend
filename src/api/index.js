@@ -39,6 +39,15 @@ api.interceptors.response.use(
       localStorage.removeItem('isLoggedIn')
       window.location.href = '/login'
     }
+    // Subscription restrictions returned by the backend (module/feature not in plan,
+    // plan limit reached, subscription expired). The Layout shows the upgrade notice.
+    const code = error.response?.data?.code
+    // Only for user-initiated writes (create/edit/delete/export...). Background GETs for modules
+    // outside the plan are expected and are handled by the route guard's upgrade screen instead.
+    const isWrite = String(error.config?.method || 'get').toLowerCase() !== 'get'
+    if (isWrite && error.response?.status === 403 && typeof code === 'string' && code.startsWith('SUBSCRIPTION_')) {
+      window.dispatchEvent(new CustomEvent('subscription-restricted', { detail: error.response.data }))
+    }
     return Promise.reject(error)
   },
 )

@@ -13,12 +13,14 @@ import {
   ChevronDown, Menu, X, Layers, ScrollText, Calculator,
   ClipboardList, CheckCheck, FileText, Boxes, Send, Factory,
   Scale, Droplets, AlertTriangle, Sliders, CheckSquare, Archive,
-  Map,
+  Map, Clock, Share2, Inbox,
 } from 'lucide-react'
 import { useState, useEffect, useMemo } from 'react'
 import logoImg from '/logo.png'
 import { useAuth } from '../context/AuthContext'
-import { MODULES, canAccess, onPermissionsChange } from '../config/permissions'
+import { MODULES, canAccess, onPermissionsChange, planAllows, planAllowsModule, isSubscriptionReady } from '../config/permissions'
+import SubscriptionNotice from './SubscriptionNotice'
+import ExpiryBanner from './ExpiryBanner'
 
 const BRAND = { orange: '#F26522', blue: '#1E2D4A', navy: '#1E2D4A' }
 
@@ -105,17 +107,26 @@ const NAV_CONFIG = [
   {
     type: 'section', key: 'inventory', label: 'Inventory', icon: Boxes,
     items: [
-      { to: '/purchase-inventory/inventory-management',  icon: BarChart3,      label: 'Stock (In / Out)',   moduleKey: MODULES.INVENTORY },
-      { to: '/purchase-inventory/stock-transfer',        icon: ArrowLeftRight, label: 'Stock Transfer',     moduleKey: MODULES.STOCK_TRANSFER },
-      { to: '/purchase-inventory/warehouse-management',  icon: Warehouse,      label: 'Warehouses',         moduleKey: MODULES.WAREHOUSES },
-      { to: '/purchase-inventory/damage-breakage',       icon: AlertTriangle,  label: 'Damaged Stock',      moduleKey: MODULES.DAMAGE_BREAKAGE },
-      { to: '/purchase-inventory/inventory-reports',     icon: PieChart,       label: 'Inventory Reports',  moduleKey: MODULES.INVENTORY_REPORTS },
+      { to: '/purchase-inventory/inventory-dashboard',   icon: LayoutDashboard, label: 'Inventory Dashboard',  moduleKey: MODULES.INVENTORY_DASHBOARD },
+      { to: '/purchase-inventory/inventory-management',  icon: BarChart3,       label: 'Stock (In / Out)',     moduleKey: MODULES.INVENTORY },
+      { to: '/purchase-inventory/grn',                   icon: PackageCheck,    label: 'Goods Receipt (GRN)',  moduleKey: MODULES.GRN },
+      { to: '/purchase-inventory/stock-transfer',        icon: ArrowLeftRight,  label: 'Stock Transfer',       moduleKey: MODULES.STOCK_TRANSFER },
+      { to: '/purchase-inventory/stock-adjustment',      icon: Sliders,         label: 'Stock Adjustment',     moduleKey: MODULES.STOCK_ADJUSTMENT, feature: 'inventory_advanced' },
+      { to: '/purchase-inventory/damage-breakage',       icon: AlertTriangle,   label: 'Damaged Stock',        moduleKey: MODULES.DAMAGE_BREAKAGE },
+      { to: '/purchase-inventory/batch-lot',             icon: Layers,          label: 'Batch / Lot',          moduleKey: MODULES.BATCH_LOT, feature: 'inventory_advanced' },
+      { to: '/purchase-inventory/shade-caliber',         icon: Droplets,        label: 'Shade & Caliber',      moduleKey: MODULES.SHADE_CALIBER, feature: 'inventory_advanced' },
+      { to: '/purchase-inventory/stock-ledger',          icon: BookOpen,        label: 'Stock Ledger',         moduleKey: MODULES.STOCK_LEDGER },
+      { to: '/purchase-inventory/warehouse-management',  icon: Warehouse,       label: 'Warehouses',           moduleKey: MODULES.WAREHOUSES },
+      { to: '/purchase-inventory/rack-bin',              icon: Archive,         label: 'Rack / Bin',           moduleKey: MODULES.RACK_BIN, feature: 'inventory_advanced' },
+      { to: '/purchase-inventory/unit-conversion',       icon: Scale,           label: 'Unit Conversion',      moduleKey: MODULES.UNIT_CONVERSION, feature: 'inventory_advanced' },
+      { to: '/purchase-inventory/opening-stock',         icon: ClipboardList,   label: 'Opening Stock',        moduleKey: MODULES.OPENING_STOCK },
+      { to: '/purchase-inventory/inventory-reports',     icon: PieChart,        label: 'Inventory Reports',    moduleKey: MODULES.INVENTORY_REPORTS },
     ],
   },
 
   // ── Marketplace ───────────────────────────────────────────
   {
-    type: 'section', key: 'b2b', label: 'Sales & Orders', icon: ShoppingCart,
+    type: 'section', key: 'sales-orders', label: 'Sales & Orders', icon: ShoppingCart,
     items: [
       { to: '/marketplace/enquiry-management',  icon: MessageSquare, label: 'Enquiry Management', moduleKey: MODULES.ENQUIRIES,  badgeKey: 'enquiries' },
       { to: '/marketplace/order-management',    icon: ShoppingCart,  label: 'Order Management',     moduleKey: MODULES.ORDERS,    badgeKey: 'orders' },
@@ -177,9 +188,9 @@ const NAV_CONFIG = [
     type: 'section', key: 'myspace', label: 'My Space', icon: UserCircle,
     items: [
       { to: '/me/profile',    icon: UserCircle,    label: 'My Profile' },
-      { to: '/me/leave',      icon: CalendarClock, label: 'My Leave' },
-      { to: '/me/attendance', icon: CheckSquare,   label: 'My Attendance' },
-      { to: '/me/payslips',   icon: Receipt,       label: 'My Payslips' },
+      { to: '/me/leave',      icon: CalendarClock, label: 'My Leave', planModule: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/me/attendance', icon: CheckSquare,   label: 'My Attendance', planModule: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/me/payslips',   icon: Receipt,       label: 'My Payslips', planModule: MODULES.EMPLOYEE_MANAGEMENT },
     ],
   },
 
@@ -187,7 +198,7 @@ const NAV_CONFIG = [
   {
     type: 'section', key: 'reports', label: 'Reports', icon: FileBarChart,
     items: [
-      { to: '/reports/dashboard-analytics', icon: PieChart,     label: 'Analytics', moduleKey: MODULES.DASHBOARD_ANALYTICS },
+      { to: '/reports/dashboard-analytics', icon: PieChart,     label: 'Analytics', moduleKey: MODULES.DASHBOARD_ANALYTICS, feature: 'reports_advanced' },
       { to: '/reports/report-center',       icon: FileBarChart, label: 'All Reports',       moduleKey: MODULES.REPORT_CENTER },
     ],
   },
@@ -220,12 +231,21 @@ const NAV_CONFIG = [
  * Sections whose children are all hidden are dropped entirely.
  */
 function navForRole(role) {
+  // Nothing is shown until the company's plan has loaded, so a company never
+  // sees modules outside its subscription (not even for a moment).
+  if (!isSubscriptionReady(role)) return []
+  // Visible = role may open the module AND the subscription plan includes the module
+  // (and the sub-feature, e.g. advanced inventory). `planModule` is plan-only (self-service pages).
+  const visible = (i) =>
+    (!i.moduleKey || canAccess(role, i.moduleKey)) &&
+    planAllows(role, i.moduleKey, i.feature) &&
+    (!i.planModule || planAllowsModule(role, i.planModule))
   const out = []
   for (const node of NAV_CONFIG) {
     if (node.type === 'item') {
-      if (canAccess(role, node.moduleKey)) out.push(node)
+      if (visible(node)) out.push(node)
     } else if (node.type === 'section') {
-      const items = node.items.filter(i => canAccess(role, i.moduleKey))
+      const items = node.items.filter(visible)
       if (items.length) out.push({ ...node, items })
     }
   }
@@ -484,9 +504,13 @@ export default function Layout({
 
         {/* Page content */}
         <main style={{ flex: 1, overflowY: 'auto', padding: '20px 24px 32px', minWidth: 0, boxSizing: 'border-box' }}>
+          <ExpiryBanner />
           <Outlet />
         </main>
       </div>
+
+      {/* Shown when the backend blocks an action because of the subscription */}
+      <SubscriptionNotice />
 
       {/* Responsive CSS injected once */}
       <style>{`

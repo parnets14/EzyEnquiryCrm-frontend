@@ -1,12 +1,15 @@
 import { useState } from 'react'
-import { Mail, Lock, Eye, EyeOff, ArrowRight, AlertCircle } from 'lucide-react'
+import { Mail, Lock, Eye, EyeOff, ArrowRight, AlertCircle, Building2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import logoImg from '/logo.png'
 import { useAuth } from '../context/AuthContext'
 
-const DEMO_USERS = [
-  { email: 'ezyenquiry@gmail.com', password: 'ezyenquiry@123', name: 'Super Admin', role: 'Owner' },
-]
+// Local-development shortcut. The credentials come from .env.local (git-ignored) and the whole
+// block is removed from production builds (import.meta.env.DEV is false there), so nothing
+// is ever hardcoded in or shipped with the frontend.
+const DEV_ADMIN = import.meta.env.DEV && import.meta.env.VITE_DEV_ADMIN_EMAIL && import.meta.env.VITE_DEV_ADMIN_PASSWORD
+  ? { email: import.meta.env.VITE_DEV_ADMIN_EMAIL, password: import.meta.env.VITE_DEV_ADMIN_PASSWORD }
+  : null
 
 export default function Login() {
   const { login, loading: authLoading } = useAuth()
@@ -33,12 +36,6 @@ export default function Login() {
     } else {
       setError(result.message || 'Invalid email or password. Please try again.')
     }
-  }
-
-  const fillDemo = (u) => {
-    setEmail(u.email)
-    setPassword(u.password)
-    setError('')
   }
 
   return (
@@ -114,7 +111,7 @@ export default function Login() {
               )}
 
               {/* ── Form ── */}
-              <form onSubmit={handleSubmit} noValidate>
+              <form onSubmit={handleSubmit} noValidate autoComplete="off">
 
                 {/* Email */}
                 <div style={{ marginBottom: 14 }}>
@@ -127,8 +124,9 @@ export default function Login() {
                       type="email"
                       value={email}
                       onChange={e => { setEmail(e.target.value); setError('') }}
+                      name="ezy-login-email"
                       placeholder="admin@ezyenquiry.com"
-                      autoComplete="email"
+                      autoComplete="off"
                       style={{
                         width: '100%', boxSizing: 'border-box',
                         padding: '11px 12px 11px 36px',
@@ -155,8 +153,9 @@ export default function Login() {
                       type={showPwd ? 'text' : 'password'}
                       value={password}
                       onChange={e => { setPassword(e.target.value); setError('') }}
+                      name="ezy-login-password"
                       placeholder="Enter your password"
-                      autoComplete="current-password"
+                      autoComplete="new-password"
                       style={{
                         width: '100%', boxSizing: 'border-box',
                         padding: '11px 40px 11px 36px',
@@ -209,49 +208,45 @@ export default function Login() {
                 </button>
               </form>
 
-              {/* ── Quick login ── */}
-              <div style={{ marginTop: 24 }}>
-                <div style={{ height: 1, background: '#E8EDF3', marginBottom: 11 }} />
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {DEMO_USERS.map(u => (
-                    <button
-                      key={u.email}
-                      type="button"
-                      className="demo-btn"
-                      onClick={() => fillDemo(u)}
-                      style={{
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                        padding: '10px 14px', borderRadius: 10,
-                        border: '1.5px solid #E8EDF3', background: '#FAFBFC',
-                        cursor: 'pointer', transition: 'all 0.15s', textAlign: 'left',
-                        width: '100%',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <div style={{
-                          width: 34, height: 34, borderRadius: '50%', flexShrink: 0,
-                          background: 'linear-gradient(135deg, #FD5C02, #FE8A3A)',
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          fontSize: 11, fontWeight: 800, color: '#fff',
-                        }}>
-                          SA
-                        </div>
-                        <div>
-                          <div style={{ fontSize: 12.5, fontWeight: 700, color: '#01152D', lineHeight: 1.3 }}>Super Admin</div>
-                          <div style={{ fontSize: 11, color: '#94A3B8', lineHeight: 1.3 }}>{u.email}</div>
-                        </div>
-                      </div>
-                      <span style={{
-                        fontSize: 10, fontWeight: 700, padding: '3px 9px',
-                        borderRadius: 6, background: '#FFF3EC',
-                        color: '#FD5C02', border: '1px solid #FED7C0',
-                        flexShrink: 0,
-                      }}>{u.role}</span>
-                    </button>
-                  ))}
+              {/* ── Create a company ── */}
+              <div style={{ marginTop: 18 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+                  <div style={{ flex: 1, height: 1, background: '#E8EDF3' }} />
+                  <span style={{ fontSize: 11.5, color: '#94A3B8', fontWeight: 600 }}>New to EzyEnquiry?</span>
+                  <div style={{ flex: 1, height: 1, background: '#E8EDF3' }} />
                 </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/company-management/company-registration')}
+                  style={{
+                    width: '100%', padding: '12px 0', background: '#fff', color: '#FD5C02',
+                    border: '1.5px solid #FD5C02', borderRadius: 11, fontSize: 14, fontWeight: 700,
+                    cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+                  }}
+                >
+                  <Building2 size={16} /> Create a Company
+                </button>
               </div>
+
+              {/* ── Dev-only: Super Admin quick fill ── */}
+              {DEV_ADMIN && (
+                <button
+                  type="button"
+                  className="demo-btn"
+                  onClick={() => { setEmail(DEV_ADMIN.email); setPassword(DEV_ADMIN.password); setError('') }}
+                  style={{
+                    marginTop: 16, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    padding: '10px 14px', borderRadius: 10, border: '1.5px solid #E8EDF3', background: '#FAFBFC',
+                    cursor: 'pointer', textAlign: 'left',
+                  }}
+                >
+                  <span>
+                    <span style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: '#01152D' }}>Super Admin</span>
+                    <span style={{ display: 'block', fontSize: 11, color: '#94A3B8' }}>{DEV_ADMIN.email} · click to fill</span>
+                  </span>
+                  <span style={{ fontSize: 10, fontWeight: 700, padding: '3px 9px', borderRadius: 6, background: '#FFF3EC', color: '#FD5C02', border: '1px solid #FED7C0' }}>DEV</span>
+                </button>
+              )}
             </>
 
           {/* Footer */}

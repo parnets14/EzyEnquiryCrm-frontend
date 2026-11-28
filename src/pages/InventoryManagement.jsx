@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import {
   Search, AlertTriangle, Package, Warehouse as WarehouseIcon, RefreshCw, X,
-  Eye, Edit3, Boxes, ShieldAlert, PackageX, Plus, ChevronLeft, ChevronRight,
+  Eye, Edit3, Boxes, ShieldAlert, PackageX, Plus, ChevronLeft, ChevronRight, ChevronDown, RotateCcw,
 } from 'lucide-react'
 import { inventoryApi } from '../api/inventoryApi'
 import StockAdjustmentModal from '../components/StockAdjustmentModal'
@@ -43,6 +43,7 @@ export default function InventoryManagement() {
   const [statusFilter, setStatusFilter] = useState('all')   // all | ok | low | out | damaged
   const [warehouseFilter, setWFilter]   = useState('all')
   const [page, setPage]                 = useState(1)
+  const [showAll, setShowAll]           = useState(false)   // 'View all stock' toggle
 
   // Stock Details (View) panel
   const [viewTarget, setViewTarget] = useState(null)   // the inventory row
@@ -109,9 +110,10 @@ export default function InventoryManagement() {
 
   // ── Pagination (10 rows per page) ──────────────────────────
   const total       = filtered.length
-  const totalPages  = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const pageSize    = showAll ? Math.max(total, 1) : PAGE_SIZE
+  const totalPages  = Math.max(1, Math.ceil(total / pageSize))
   const safePage    = Math.min(page, totalPages)
-  const paged       = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+  const paged       = filtered.slice((safePage - 1) * pageSize, safePage * pageSize)
 
   // ── KPI totals (prefer server summary, fall back to rows) ─
   const kpis = useMemo(() => {
@@ -124,15 +126,6 @@ export default function InventoryManagement() {
     }
   }, [inventory, summary])
 
-  // Products currently at/below their alert threshold — for the alert banner.
-  const lowStockItems = useMemo(
-    () => inventory.filter(r => stockStatus(r) === 'low'),
-    [inventory],
-  )
-  const outStockItems = useMemo(
-    () => inventory.filter(r => stockStatus(r) === 'out'),
-    [inventory],
-  )
 
   // ── Quick adjust submit ──────────────────────────────────
   const handleAdjust = async () => {
@@ -177,133 +170,282 @@ export default function InventoryManagement() {
     } catch { setViewDetail(null) } finally { setViewLoading(false) }
   }
 
-  const KPI = ({ label, value, icon, color, bg, border, filterKey }) => (
-    <div
-      onClick={() => { if (filterKey) { setStatusFilter(prev => prev === filterKey ? 'all' : filterKey); setPage(1) } }}
-      style={{
-        background: bg, border:`1.5px solid ${border}`, borderRadius:12, padding:'14px 18px',
-        display:'flex', alignItems:'center', gap:12, cursor: filterKey ? 'pointer' : 'default',
-        outline: statusFilter === filterKey ? `2px solid ${color}` : 'none', minWidth:0,
-      }}>
-      <div style={{ width:40, height:40, borderRadius:10, background:'rgba(255,255,255,.7)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0, color }}>{icon}</div>
-      <div style={{ minWidth:0 }}>
-        <div style={{ fontSize:11, fontWeight:700, textTransform:'uppercase', letterSpacing:'.05em', color, marginBottom:2 }}>{label}</div>
-        <div style={{ fontSize:22, fontWeight:900, color, lineHeight:1 }}>{value}</div>
-      </div>
+  // inline filter select — same look as the Products page
+  const FS = ({ val, setVal, opts, ph }) => (
+    <div style={{ position: 'relative', flexShrink: 0 }}>
+      <select
+        value={val}
+        onChange={e => setVal(e.target.value)}
+        style={{
+          fontSize: 12,
+          padding: '7px 28px 7px 12px',
+          border: val ? '1.5px solid #FD5C02' : '1.5px solid var(--border)',
+          borderRadius: 8,
+          appearance: 'none',
+          cursor: 'pointer',
+          outline: 'none',
+          background: val ? '#FFF3EC' : 'var(--surface)',
+          color: val ? '#D94B00' : 'var(--text-muted)',
+          fontWeight: val ? 700 : 500,
+          minWidth: 120,
+          boxShadow: val ? '0 0 0 3px rgba(253,92,2,0.10)' : 'var(--shadow)',
+          transition: 'all 0.15s',
+        }}
+      >
+        <option value="" style={{ color: 'var(--text-muted)' }}>{ph}</option>
+        {opts.map(o => (
+          <option key={o.value} value={o.value} style={{ color: 'var(--text)' }}>{o.label}</option>
+        ))}
+      </select>
+      <ChevronDown
+        size={11}
+        style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', color: val ? '#FD5C02' : 'var(--text-muted)' }}
+      />
     </div>
   )
 
+  const chipX = (label, onClear) => (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 8px 3px 10px',
+      borderRadius: 20, fontSize: 11, fontWeight: 600,
+      background: '#FFF3EC', color: '#D94B00', border: '1px solid #FED7B8',
+    }}>
+      {label}
+      <button
+        onClick={onClear}
+        style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#D94B00', lineHeight: 1, padding: '0 1px', fontSize: 14, display: 'flex', alignItems: 'center' }}
+      >×</button>
+    </span>
+  )
+
+  const STATUS_OPTS = [
+    { value: 'ok',      label: 'In Stock' },
+    { value: 'low',     label: 'Low Stock' },
+    { value: 'out',     label: 'Out of Stock' },
+    { value: 'damaged', label: 'Has Damaged' },
+  ]
+  const warehouseOpts = warehouses.map(w => ({ value: String(w._id || w.id), label: w.name }))
+  const statusFilterValue = statusFilter === 'all' ? '' : statusFilter
+  const warehouseFilterValue = warehouseFilter === 'all' ? '' : warehouseFilter
+  const activeFilters = [statusFilterValue, warehouseFilterValue].filter(Boolean).length
+  const clearAll = () => { setSearch(''); setStatusFilter('all'); setWFilter('all'); setPage(1) }
+
+  // Stat cards — same style as the Products page
+  const STAT_STYLES = {
+    green:  { bg: '#ECFDF5', iconBg: '#D1FAE5', iconColor: '#059669', textColor: '#047857', borderColor: '#A7F3D0' },
+    yellow: { bg: '#FFFBEB', iconBg: '#FEF3C7', iconColor: '#D97706', textColor: '#B45309', borderColor: '#FDE68A' },
+    red:    { bg: '#FEF2F2', iconBg: '#FEE2E2', iconColor: '#DC2626', textColor: '#B91C1C', borderColor: '#FECACA' },
+    orange: { bg: '#FFF7ED', iconBg: '#FFEDD5', iconColor: '#EA580C', textColor: '#C2410C', borderColor: '#FED7AA' },
+  }
+  const stats = [
+    { label: 'Available Stock', val: fmtN(kpis.available), tone: 'green',  icon: Boxes,         filterKey: 'all' },
+    { label: 'Low Stock SKUs',  val: fmtN(kpis.low),       tone: 'yellow', icon: AlertTriangle, filterKey: 'low' },
+    { label: 'Out of Stock',    val: fmtN(kpis.out),       tone: 'red',    icon: ShieldAlert,   filterKey: 'out' },
+    { label: 'Damaged / QC',    val: fmtN(kpis.damaged),   tone: 'orange', icon: PackageX,      filterKey: 'damaged' },
+  ]
+
   return (
     <>
+      {/* Breadcrumb */}
       <div className="breadcrumb">
         <span>Purchase &amp; Inventory</span>
         <span className="breadcrumb-sep">›</span>
         <span className="breadcrumb-active">Inventory Management</span>
       </div>
 
-      {/* ── KPI strip ── */}
-      <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:12, marginBottom:16 }}>
-        <KPI label="Available Stock" value={fmtN(kpis.available)} icon={<Boxes size={18}/>}        color="#059669" bg="#ecfdf5" border="#a7f3d0" />
-        <KPI label="Low Stock SKUs"  value={fmtN(kpis.low)}       icon={<AlertTriangle size={18}/>} color="#d97706" bg="#fffbeb" border="#fde68a" filterKey="low" />
-        <KPI label="Out of Stock"    value={fmtN(kpis.out)}       icon={<ShieldAlert size={18}/>}   color="#dc2626" bg="#fef2f2" border="#fecaca" filterKey="out" />
-        <KPI label="Damaged / QC"    value={fmtN(kpis.damaged)}   icon={<PackageX size={18}/>}      color="#b45309" bg="#fff7ed" border="#fed7aa" filterKey="damaged" />
-      </div>
-
-      {/* ── Low / out of stock alert banner ── */}
-      {(lowStockItems.length > 0 || outStockItems.length > 0) && (
-        <div style={{
-          display:'flex', alignItems:'flex-start', gap:12, padding:'12px 16px', marginBottom:16,
-          background:'#fffbeb', border:'1px solid #fde68a', borderRadius:12,
-        }}>
-          <AlertTriangle size={20} color="#d97706" style={{ flexShrink:0, marginTop:2 }}/>
-          <div style={{ flex:1, minWidth:0 }}>
-            <div style={{ fontSize:13, fontWeight:800, color:'#b45309' }}>
-              {outStockItems.length > 0 && `${outStockItems.length} product${outStockItems.length > 1 ? 's' : ''} out of stock`}
-              {outStockItems.length > 0 && lowStockItems.length > 0 && ' · '}
-              {lowStockItems.length > 0 && `${lowStockItems.length} running low`}
-            </div>
-            <div style={{ fontSize:12, color:'#92400e', marginTop:3 }}>
-              {[...outStockItems, ...lowStockItems].slice(0, 4).map(r => r.product_name).filter(Boolean).join(', ')}
-              {(outStockItems.length + lowStockItems.length) > 4 ? ' and more…' : ''}
-            </div>
-          </div>
-          <button
-            onClick={() => { setStatusFilter(outStockItems.length ? 'out' : 'low'); setPage(1) }}
-            style={{ background:'#d97706', color:'#fff', border:'none', borderRadius:8, padding:'6px 12px', fontSize:12, fontWeight:700, cursor:'pointer', whiteSpace:'nowrap' }}>
-            Review
+      {/* Page Header */}
+      <div className="page-header">
+        <div className="page-header-left">
+          <div className="page-title">Inventory Management</div>
+          <div className="page-desc">Live stock of every product in every warehouse. Add or remove stock and see its full history.</div>
+        </div>
+        <div className="page-header-actions">
+          <button className="btn btn-secondary" onClick={loadInventory} disabled={loading} style={{ gap: 6 }}>
+            <RefreshCw size={14} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} /> Refresh
+          </button>
+          <button className="btn btn-primary" onClick={() => setAdjModalOpen(true)}>
+            <Plus size={14} /> Create Stock Adjustment
           </button>
         </div>
-      )}
+      </div>
 
-      {/* ── Table card ── */}
-      <div className="card">
-        <div className="card-header" style={{ flexWrap:'wrap', gap:10 }}>
-          <span className="card-title">Live Stock ({filtered.length})</span>
-          <div className="header-actions" style={{ flexWrap:'wrap', gap:8 }}>
-            <div className="search-bar">
-              <Search size={14}/>
-              <input placeholder="Search product, code, brand, warehouse…" value={search} onChange={e => { setSearch(e.target.value); setPage(1) }}/>
+      {/* Stats */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, marginBottom: 16 }}>
+        {stats.map(s => {
+          const st = STAT_STYLES[s.tone]
+          const Icon = s.icon
+          const isSelected = s.filterKey === 'all' ? statusFilter === 'all' : statusFilter === s.filterKey
+          return (
+            <div
+              key={s.label}
+              onClick={() => { setStatusFilter(s.filterKey === 'all' || statusFilter === s.filterKey ? 'all' : s.filterKey); setPage(1) }}
+              style={{
+                background: isSelected ? st.iconBg : st.bg,
+                border: `1.5px solid ${isSelected ? st.iconColor : st.borderColor}`,
+                borderRadius: 10, padding: '14px 16px', cursor: 'pointer',
+                display: 'flex', alignItems: 'center', gap: 12,
+                boxShadow: isSelected ? `0 0 0 3px ${st.borderColor}` : 'var(--shadow)',
+                transition: 'all 0.15s',
+              }}
+            >
+              <div style={{ width: 40, height: 40, borderRadius: 9, flexShrink: 0, background: st.iconBg, border: `1px solid ${st.borderColor}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Icon size={17} style={{ color: st.iconColor }} />
+              </div>
+              <div>
+                <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px', color: st.textColor, marginBottom: 2 }}>{s.label}</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: st.textColor, lineHeight: 1 }}>{s.val}</div>
+              </div>
             </div>
-            <select className="form-control" style={{ width:150 }} value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1) }}>
-              <option value="all">All Status</option>
-              <option value="ok">In Stock</option>
-              <option value="low">Low Stock</option>
-              <option value="out">Out of Stock</option>
-              <option value="damaged">Has Damaged</option>
-            </select>
-            {warehouses.length > 0 && (
-              <select className="form-control" style={{ width:150 }} value={warehouseFilter} onChange={e => { setWFilter(e.target.value); setPage(1) }}>
-                <option value="all">All Warehouses</option>
-                {warehouses.map(w => <option key={w._id||w.id} value={w._id||w.id}>{w.name}</option>)}
-              </select>
+          )
+        })}
+      </div>
+
+      {/* ── FILTER BAR ── */}
+      <div className="card" style={{ marginBottom: 14 }}>
+        <div style={{ padding: '12px 16px', borderBottom: activeFilters > 0 ? '1px solid var(--border)' : 'none', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="search-bar" style={{ flex: '1 1 240px', maxWidth: 320 }}>
+            <Search size={15} />
+            <input placeholder="Search product, code, brand, warehouse…" value={search} onChange={e => { setSearch(e.target.value); setPage(1) }} />
+            {search && (
+              <button onClick={() => setSearch('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', display: 'flex', padding: 0 }}>
+                <X size={12} />
+              </button>
             )}
-            <button className="btn btn-secondary" onClick={loadInventory} disabled={loading} style={{ display:'flex', alignItems:'center', gap:6 }}>
-              <RefreshCw size={14} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }}/>
-              Refresh
-            </button>
-            <button className="btn btn-primary" onClick={() => setAdjModalOpen(true)} style={{ display:'flex', alignItems:'center', gap:6 }}>
-              <Plus size={15}/> Create Stock Adjustment
-            </button>
           </div>
+
+          <div style={{ width: 1, height: 24, background: 'var(--border)', flexShrink: 0 }} />
+          <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', flexShrink: 0 }}>Filters:</span>
+
+          <FS val={statusFilterValue} setVal={v => { setStatusFilter(v || 'all'); setPage(1) }} ph="Status" opts={STATUS_OPTS} />
+          {warehouseOpts.length > 0 && (
+            <FS val={warehouseFilterValue} setVal={v => { setWFilter(v || 'all'); setPage(1) }} ph="Warehouse" opts={warehouseOpts} />
+          )}
+
+          {(search || activeFilters > 0) && (
+            <button
+              onClick={clearAll}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 5, padding: '6px 12px', borderRadius: 7,
+                fontSize: 12, fontWeight: 600, background: '#FEF2F2', color: '#DC2626', border: '1px solid #FECACA',
+                cursor: 'pointer', whiteSpace: 'nowrap',
+              }}
+            >
+              <RotateCcw size={12} /> Clear {activeFilters > 0 ? `(${activeFilters})` : ''}
+            </button>
+          )}
         </div>
 
-        <div className="table-wrap">
+        {activeFilters > 0 && (
+          <div style={{ padding: '8px 16px', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', marginRight: 2 }}>Active:</span>
+            {statusFilterValue && chipX(`Status: ${STATUS_OPTS.find(o => o.value === statusFilterValue)?.label || statusFilterValue}`, () => setStatusFilter('all'))}
+            {warehouseFilterValue && chipX(`Warehouse: ${warehouseOpts.find(o => o.value === warehouseFilterValue)?.label || warehouseFilterValue}`, () => setWFilter('all'))}
+          </div>
+        )}
+      </div>
+
+      {/* ── TABLE CARD ── */}
+      <div className="card">
+        <div className="card-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <span className="card-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            Live Stock
+            <span style={{
+              fontSize: 11.5, fontWeight: 800, color: '#1E2D4A', background: '#F4F6FA',
+              border: '1px solid #000', padding: '2px 10px', borderRadius: 4, letterSpacing: '.2px',
+            }}>
+              {filtered.length}{filtered.length !== inventory.length ? ` of ${inventory.length}` : ''}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => { setShowAll(v => !v); setPage(1) }}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700,
+              padding: '6px 12px', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap',
+              border: '1px solid #FD5C02',
+              background: showAll ? '#FD5C02' : '#FFF3EC',
+              color: showAll ? '#fff' : '#FD5C02',
+            }}
+          >
+            {showAll ? `Showing all ${total} · Show 10 per page` : `View All Stock (${total})`}
+          </button>
+        </div>
+
+        <style>{`
+          /* ═══ Compact inventory table — same look as the Products table ═══ */
+          .table-wrap.inv-compact { max-height: calc(100vh - 300px); overflow: auto; }
+          .inv-compact table { border-collapse: separate; border-spacing: 0; width: 100%; }
+          .inv-compact thead th {
+            padding: 9px 12px !important;
+            background: linear-gradient(135deg,#1E2D4A,#01152D) !important;
+            color: #CBD9EC !important;
+            font-family: Arial, Helvetica, sans-serif;
+            font-size: 10px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase;
+            text-align: center !important; white-space: nowrap;
+            border: none !important; border-right: 1px solid rgba(255,255,255,.18) !important;
+            position: sticky; top: 0; z-index: 2;
+          }
+          .inv-compact thead th:first-child { border-radius: 10px 0 0 10px; }
+          .inv-compact thead th:last-child  { border-radius: 0 10px 10px 0; border-right: none !important; }
+          .inv-compact td {
+            padding: 5px 10px; font-size: 13px; line-height: 1.25;
+            font-family: Arial, Helvetica, sans-serif; font-weight: 700;
+            text-align: center; color: #000;
+            white-space: nowrap; vertical-align: middle;
+            background: #fff;
+            border-right: 1px solid #C7CFDA; border-bottom: 1px solid #C7CFDA;
+          }
+          .inv-compact td:first-child { border-left: 1px solid #C7CFDA; }
+          .inv-compact tbody tr:first-child td { border-top: 1px solid #C7CFDA; }
+          .inv-compact tbody tr:first-child td:first-child { border-top-left-radius: 10px; }
+          .inv-compact tbody tr:first-child td:last-child  { border-top-right-radius: 10px; }
+          .inv-compact tbody tr:last-child td:first-child  { border-bottom-left-radius: 10px; }
+          .inv-compact tbody tr:last-child td:last-child   { border-bottom-right-radius: 10px; }
+          .inv-compact tbody tr:hover td { background: #FFF8F3; }
+          .inv-compact .inv-code { font-family: monospace; }
+          .inv-compact .inv-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; margin: 0 auto; }
+          .inv-compact .inv-muted { color: #94A3B8; font-weight: 400; }
+        `}</style>
+
+        <div className="table-wrap inv-compact">
           <table>
             <thead>
               <tr>
-                <th style={th}>#</th>
-                <th style={th}>Product</th>
-                <th style={th}>Warehouse</th>
-                <th style={th}>Added By</th>
-                <th style={{ ...th, textAlign:'right' }}>Avg Price</th>
-                <th style={{ ...th, textAlign:'center' }}>GST</th>
-                <th style={{ ...th, textAlign:'right' }}>Stock Value</th>
-                <th style={{ ...th, textAlign:'center' }}>Total Qty</th>
-                <th style={{ ...th, textAlign:'center' }}>Available</th>
-                <th style={{ ...th, textAlign:'center' }}>Damaged</th>
-                <th style={{ ...th, textAlign:'center' }}>Min Level</th>
-                <th style={{ ...th, textAlign:'center' }}>Status</th>
-                <th style={{ ...th, textAlign:'center' }}>Actions</th>
+                <th>#</th>
+                <th>Code</th>
+                <th>Product</th>
+                <th>Brand</th>
+                <th>Warehouse</th>
+                <th>Added By</th>
+                <th>Avg Price</th>
+                <th>GST</th>
+                <th>Stock Value</th>
+                <th>Total Qty</th>
+                <th>Available</th>
+                <th>Damaged</th>
+                <th>Min Level</th>
+                <th>Status</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading && (
-                <tr><td colSpan={13} style={emptyCell}>
-                  <RefreshCw size={24} style={{ opacity:.3, display:'block', margin:'0 auto 8px', animation:'spin 1s linear infinite' }}/>
+                <tr><td colSpan={15} style={{ padding: 36, color: 'var(--text-muted)', fontWeight: 400 }}>
+                  <RefreshCw size={24} style={{ opacity: .3, display: 'block', margin: '0 auto 8px', animation: 'spin 1s linear infinite' }} />
                   Loading inventory…
                 </td></tr>
               )}
               {!loading && filtered.length === 0 && (
-                <tr><td colSpan={13} style={emptyCell}>
-                  <Package size={32} style={{ opacity:.2, display:'block', margin:'0 auto 8px' }}/>
-                  {search || statusFilter !== 'all'
+                <tr><td colSpan={15} style={{ padding: 36, color: 'var(--text-muted)', fontWeight: 400 }}>
+                  <Package size={32} style={{ opacity: .2, display: 'block', margin: '0 auto 8px' }} />
+                  {search || statusFilter !== 'all' || warehouseFilter !== 'all'
                     ? 'No matching records.'
                     : 'No inventory yet. Use “Create Stock Adjustment” to add stock.'}
                 </td></tr>
               )}
               {!loading && paged.map((inv, i) => {
                 const id    = String(inv._id || inv.id || i)
-                const rowNo = (safePage - 1) * PAGE_SIZE + i + 1
+                const rowNo = (safePage - 1) * pageSize + i + 1
                 const st    = stockStatus(inv)
                 const ss    = STATUS_STYLE[st]
                 const avail = availOf(inv)
@@ -314,118 +456,85 @@ export default function InventoryManagement() {
                 const rate  = Number(inv.purchase_rate)  || 0
                 const gst   = inv.gst_percent
                 const value = avail * rate
-                const hsn   = inv.hsn_code || inv.product_id?.hsn_code || ''
+                const dash  = <span className="inv-muted">—</span>
 
                 return (
-                  <>
-                    <tr key={id} className={st === 'out' ? 'row-out' : st === 'low' ? 'row-low' : ''}>
-                      <td style={{ ...td, color:'var(--text-muted)', fontSize:12 }}>{rowNo}</td>
-
-                      <td style={td}>
-                        <div style={{ fontWeight:700, fontSize:13 }}>{inv.product_name || '—'}</div>
-                        {inv.product_code && <div style={{ fontFamily:'monospace', fontSize:11, color:'var(--primary)', marginTop:2 }}>{inv.product_code}</div>}
-                        <div style={{ fontSize:11, color:'var(--text-muted)', marginTop:2 }}>
-                          {[inv.brand_name, inv.category_name].filter(Boolean).join(' · ')}
-                          {hsn ? `${(inv.brand_name || inv.category_name) ? ' · ' : ''}HSN ${hsn}` : ''}
-                        </div>
-                      </td>
-
-                      <td style={{ ...td, fontSize:12 }}>
-                        <div style={{ display:'flex', alignItems:'center', gap:5 }}>
-                          <WarehouseIcon size={12} style={{ color:'var(--text-muted)', flexShrink:0 }}/>
-                          <span style={{ fontWeight:600 }}>{inv.warehouse_name || '—'}</span>
-                        </div>
-                      </td>
-
-                      {/* Added By */}
-                      <td style={{ ...td, fontSize:12 }}>
-                        <AddedBy type={inv.added_by_type} name={inv.added_by_name} />
-                      </td>
-
-                      {/* Avg Price */}
-                      <td style={{ ...td, textAlign:'right', fontSize:12 }}>
-                        {rate > 0 ? `₹${fmtN(rate)}` : '—'}
-                      </td>
-
-                      {/* GST */}
-                      <td style={{ ...td, textAlign:'center', fontSize:12, color:'var(--text-muted)' }}>
-                        {gst != null ? `${gst}%` : '—'}
-                      </td>
-
-                      {/* Stock Value */}
-                      <td style={{ ...td, textAlign:'right', fontWeight:700, fontSize:12, color:'#0f766e' }}>
-                        {value > 0 ? `₹${fmtN(value)}` : '—'}
-                      </td>
-
-                      {/* Total Qty (physical) */}
-                      <td style={{ ...td, textAlign:'center', fontWeight:700, color:'#1d4ed8' }}>{fmtN(phys)}</td>
-
-                      {/* Available — prominent */}
-                      <td style={{ ...td, textAlign:'center' }}>
-                        <div style={{ display:'inline-block', padding:'4px 12px', borderRadius:20, fontSize:14, fontWeight:900, background: ss.bg, color: ss.color }}>
-                          {fmtN(avail)}
-                        </div>
-                        {unit && <div style={{ fontSize:10, color:'var(--text-muted)', marginTop:2 }}>{unit}</div>}
-                      </td>
-
-                      {/* Damaged (blocked) */}
-                      <td style={{ ...td, textAlign:'center' }}>
-                        {blk > 0
-                          ? <span style={{ display:'inline-block', padding:'2px 9px', borderRadius:20, fontSize:12, fontWeight:800, background:'#fff7ed', color:'#b45309', border:'1px solid #fed7aa' }}>{fmtN(blk)}</span>
-                          : <span style={{ color:'var(--text-muted)' }}>—</span>}
-                      </td>
-
-                      {/* Min level */}
-                      <td style={{ ...td, textAlign:'center', color:'var(--text-muted)', fontSize:12 }}>
-                        {alert > 0 ? fmtN(alert) : '—'}
-                      </td>
-
-                      {/* Status */}
-                      <td style={{ ...td, textAlign:'center' }}>
-                        <span style={{ background:ss.bg, color:ss.color, border:`1px solid ${ss.border}`, borderRadius:20, padding:'3px 10px', fontWeight:700, fontSize:11, whiteSpace:'nowrap' }}>
-                          {ss.label}
-                        </span>
-                      </td>
-
-                      {/* Actions */}
-                      <td style={{ ...td, textAlign:'center' }}>
-                        <div style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:6 }}>
-                          <button title="View stock details" onClick={() => openView(inv)}
-                            style={{ ...iconBtn, background:'#eff6ff', border:'1px solid #bfdbfe', color:'#2563eb' }}>
-                            <Eye size={14}/>
-                          </button>
-                          <button title="Adjust stock" onClick={() => { setAdjustTarget(inv); setAdjForm({ adjustment:'', reason:'', purchase_rate: inv.purchase_rate||'' }); setAdjMsg('') }}
-                            style={{ ...iconBtn, background:'#f0fdf4', border:'1px solid #a7f3d0', color:'#059669' }}>
-                            <Edit3 size={14}/>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  </>
+                  <tr key={id}>
+                    <td style={{ color: '#64748B' }}>{rowNo}</td>
+                    <td className="inv-code">{inv.product_code || dash}</td>
+                    <td><div className="inv-name" title={inv.product_name || ''}>{inv.product_name || dash}</div></td>
+                    <td>{inv.brand_name || dash}</td>
+                    <td>{inv.warehouse_name || dash}</td>
+                    <td style={{ fontSize: 12 }}><AddedBy type={inv.added_by_type} name={inv.added_by_name} /></td>
+                    <td>{rate > 0 ? `₹${fmtN(rate)}` : dash}</td>
+                    <td>{gst != null ? `${gst}%` : dash}</td>
+                    <td style={{ color: '#0f766e' }}>{value > 0 ? `₹${fmtN(value)}` : dash}</td>
+                    <td style={{ color: '#1d4ed8' }}>{fmtN(phys)}</td>
+                    <td>
+                      <span style={{ display: 'inline-block', padding: '2px 12px', borderRadius: 20, fontWeight: 800, background: ss.bg, color: ss.color }}>
+                        {fmtN(avail)}{unit ? ` ${unit}` : ''}
+                      </span>
+                    </td>
+                    <td>
+                      {blk > 0
+                        ? <span style={{ display: 'inline-block', padding: '2px 9px', borderRadius: 20, fontWeight: 800, background: '#fff7ed', color: '#b45309', border: '1px solid #fed7aa' }}>{fmtN(blk)}</span>
+                        : dash}
+                    </td>
+                    <td>{alert > 0 ? fmtN(alert) : dash}</td>
+                    <td>
+                      <span style={{ background: ss.bg, color: ss.color, border: `1px solid ${ss.border}`, borderRadius: 20, padding: '3px 10px', fontWeight: 700, fontSize: 11, whiteSpace: 'nowrap' }}>
+                        {ss.label}
+                      </span>
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                        <button title="View stock details" onClick={() => openView(inv)}
+                          style={{ ...iconBtn, background: '#eff6ff', border: '1px solid #bfdbfe', color: '#2563eb' }}>
+                          <Eye size={14} />
+                        </button>
+                        <button title="Add or remove stock" onClick={() => { setAdjustTarget(inv); setAdjForm({ adjustment: '', reason: '', purchase_rate: inv.purchase_rate || '' }); setAdjMsg('') }}
+                          style={{ ...iconBtn, background: '#f0fdf4', border: '1px solid #a7f3d0', color: '#059669' }}>
+                          <Edit3 size={14} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
                 )
               })}
             </tbody>
           </table>
         </div>
-        {totalPages > 1 && (
+
+        {total > 0 && (
           <div className="pagination">
             <span className="pagination-info">
-              {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, total)} of {total}
+              {showAll ? `Showing all ${total}` : `${(safePage - 1) * pageSize + 1}–${Math.min(safePage * pageSize, total)} of ${total}`}
             </span>
-            <button className="pagination-btn" disabled={safePage === 1} onClick={() => setPage(p => Math.max(1, p - 1))}>
-              <ChevronLeft size={13} />
+            <button
+              className={`pagination-btn${showAll ? ' active' : ''}`}
+              style={{ width: 'auto', padding: '0 12px', fontWeight: 600, whiteSpace: 'nowrap' }}
+              onClick={() => { setShowAll(v => !v); setPage(1) }}
+            >
+              {showAll ? 'Show 10 per page' : 'View All Stock'}
             </button>
-            {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
-              const n = totalPages <= 5 ? i + 1 : Math.max(1, Math.min(safePage - 2, totalPages - 4)) + i
-              return (
-                <button key={n} className={`pagination-btn${n === safePage ? ' active' : ''}`} onClick={() => setPage(n)}>
-                  {n}
+            {!showAll && (
+              <>
+                <button className="pagination-btn" disabled={safePage === 1} onClick={() => setPage(p => Math.max(1, p - 1))}>
+                  <ChevronLeft size={13} />
                 </button>
-              )
-            })}
-            <button className="pagination-btn" disabled={safePage === totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>
-              <ChevronRight size={13} />
-            </button>
+                {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
+                  const n = totalPages <= 5 ? i + 1 : Math.max(1, Math.min(safePage - 2, totalPages - 4)) + i
+                  return (
+                    <button key={n} className={`pagination-btn${n === safePage ? ' active' : ''}`} onClick={() => setPage(n)}>
+                      {n}
+                    </button>
+                  )
+                })}
+                <button className="pagination-btn" disabled={safePage === totalPages} onClick={() => setPage(p => Math.min(totalPages, p + 1))}>
+                  <ChevronRight size={13} />
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
