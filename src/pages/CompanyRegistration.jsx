@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 import {
   Building2, FileText, Upload, CheckCircle, Clock, XCircle,
   Phone, Mail, RefreshCw, Save, X, Eye, Crown, Edit2,
-  Trash2, Download, Pencil, AlertCircle, Plus, Search, Ban, RotateCcw
+  Trash2, Download, Pencil, AlertCircle, Plus, Search, Ban, RotateCcw, EyeOff, Lock
 } from 'lucide-react'
 import { companyApi } from '../api/companyApi'
 import { PERMISSION_CATALOG } from '../config/permissions'
@@ -130,6 +130,10 @@ export default function CompanyRegistration() {
   }, [])
   const [editCompany, setEditCompany] = useState(null)
   const [editForm, setEditForm] = useState({})
+  const [editSaving, setEditSaving] = useState(false)
+  const [editError, setEditError] = useState('')
+  const [editPwd, setEditPwd] = useState({ next: '', confirm: '', show: false })
+  const [editNotice, setEditNotice] = useState('')
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(null)
 
   // ── Real API state ──
@@ -486,11 +490,88 @@ export default function CompanyRegistration() {
   }
 
   // ── Edit handlers ──
-  const openEdit = (c) => { setEditCompany(c); setEditForm({ ...c }) }
-  const saveEdit = () => {
-    setCompanies(prev => prev.map(c => c.id === editForm.id ? { ...editForm } : c))
-    if (viewCompany?.id === editForm.id) setViewCompany({ ...editForm })
-    setEditCompany(null)
+  // List rows show '—' for empty values; the form starts with real (empty) values.
+  const blankDash = (v) => (v === '—' ? '' : (v ?? ''))
+  const openEdit = (c) => {
+    setEditError('')
+    setEditPwd({ next: '', confirm: '', show: false })
+    setEditCompany(c)
+    setEditForm({
+      ...c,
+      name: blankDash(c.name), owner: blankDash(c.owner), mobile: blankDash(c.mobile), email: blankDash(c.email),
+      city: blankDash(c.city), state: blankDash(c.state), pin: blankDash(c.pin),
+      gst: blankDash(c.gst), pan: blankDash(c.pan), plan: c.plan || 'Free',
+    })
+  }
+  const saveEdit = async () => {
+    const f = editForm
+    const gst = String(f.gst || '').trim().toUpperCase()
+    const pan = String(f.pan || '').trim().toUpperCase()
+    const email = String(f.email || '').trim()
+    if (!String(f.name || '').trim())  return setEditError('Company name is required.')
+    if (!String(f.owner || '').trim()) return setEditError('Owner name is required.')
+    if (f.mobile && !/^\d{10}$/.test(f.mobile)) return setEditError('Mobile number must be 10 digits.')
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setEditError('Email is not valid.')
+    if (f.pin && !/^\d{6}$/.test(f.pin)) return setEditError('PIN code must be 6 digits.')
+    if (gst && !/^[0-9A-Z]{15}$/.test(gst)) return setEditError('GST number must be 15 letters/digits.')
+    if (pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) return setEditError('PAN number is not valid (e.g. ABCDE1234F).')
+    // Password is optional: only changed when typed.
+    const newPwd = editPwd.next
+    if (newPwd || editPwd.confirm) {
+      if (newPwd.length < 8) return setEditError('New password must be at least 8 characters.')
+      if (newPwd !== editPwd.confirm) return setEditError('New password and Confirm password do not match.')
+    }
+    if (!editCompany?._id) return setEditError('This company is not saved on the server yet.')
+
+    setEditSaving(true); setEditError('')
+    let pwdMessage = ''
+    try {
+      await companyApi.update(editCompany._id, {
+        name: f.name.trim(), owner_name: f.owner.trim(), mobile: f.mobile, email,
+        city: String(f.city || '').trim(), state: f.state || '', pin_code: f.pin || '',
+        gst_number: gst, pan_number: pan, subscription_plan: f.plan || 'Free',
+      })
+      if (newPwd) {
+        try {
+          const r = await companyApi.setOwnerPassword(editCompany._id, newPwd)
+          pwdMessage = r?.message || 'Owner password changed.'
+        } catch (err) {
+          // Details are saved; keep the dialog open so the password can be retried.
+          setEditPwd(p => ({ ...p, next: '', confirm: '' }))
+          setEditError(`Details saved, but the password was not changed: ${err?.response?.data?.message || 'server error'}`)
+          fetchApprovalQueue()
+          return
+        }
+      }
+      const saved = { ...editCompany, ...f, gst, pan, email }
+      setApprovalList(prev => prev.map(c => (c._id === editCompany._id ? saved : c)))
+      if (viewCompany?._id === editCompany._id) setViewCompany(saved)
+      setEditCompany(null)
+      setEditPwd({ next: '', confirm: '', show: false })
+      setEditNotice(pwdMessage ? `${saved.name} updated. ${pwdMessage}` : `${saved.name} updated.`)
+      setTimeout(() => setEditNotice(''), 4000)
+      fetchApprovalQueue()   // reload so the plan / modules come from the server
+    } catch (err) {
+      setEditError(err?.response?.data?.message || 'Could not save the company.')
+    } finally {
+      setEditSaving(false)
+    }
+  }
+
+  // Plan change from the View dialog — saved straight away.
+  const changePlan = async (company, newPlan) => {
+    if (!company?._id || newPlan === company.plan) return
+    const before = company.plan
+    setViewCompany(prev => (prev ? { ...prev, plan: newPlan } : prev))
+    setApprovalList(prev => prev.map(c => (c._id === company._id ? { ...c, plan: newPlan } : c)))
+    try {
+      await companyApi.update(company._id, { subscription_plan: newPlan })
+      fetchApprovalQueue()
+    } catch (err) {
+      setViewCompany(prev => (prev ? { ...prev, plan: before } : prev))
+      setApprovalList(prev => prev.map(c => (c._id === company._id ? { ...c, plan: before } : c)))
+      alert(err?.response?.data?.message || 'Could not change the plan.')
+    }
   }
 
   // ── Delete handler ──
@@ -620,7 +701,7 @@ export default function CompanyRegistration() {
         3: { cellWidth: 'auto' },
       },
       body: [
-        ['Company', c.name, 'Business Type', c.bizType || '-'],
+        ['Company', c.name, 'Unique Code', c.code || '-'],
         ['Owner', c.owner, 'Mobile', c.mobile],
         ['Email', c.email, 'Location', `${c.city}, ${c.state} - ${c.pin}`],
         ['GST Number', c.gst || 'Not Registered', 'PAN Number', c.pan],
@@ -1219,24 +1300,11 @@ export default function CompanyRegistration() {
           {regStep === 1 && (
             <>
               <div className="modal-body">
-                <div className="form-row">
-                  <div className="form-group">
-                    <label className="form-label">Company Name *</label>
-                    <input className="form-control" placeholder="e.g. Tiles World Pvt Ltd" value={form.name} onChange={e => setForm(p => ({ ...p, name: lettersOnly(e.target.value) }))} />
-                    {formErrors.name && <div className="form-error">{formErrors.name}</div>}
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Company Type *</label>
-                    <select
-                      className="form-control"
-                      value={form.bizType}
-                      onChange={e => setForm(p => ({ ...p, bizType: e.target.value }))}
-                      required
-                    >
-                      <option value="Wholesaler">Wholesaler</option>
-                      <option value="Retailer">Retailer</option>
-                    </select>
-                  </div>
+                {/* Company Type (Wholesaler / Retailer) is not asked for now; new companies are saved as Wholesaler. */}
+                <div className="form-group">
+                  <label className="form-label">Company Name *</label>
+                  <input className="form-control" placeholder="e.g. Tiles World Pvt Ltd" value={form.name} onChange={e => setForm(p => ({ ...p, name: lettersOnly(e.target.value) }))} />
+                  {formErrors.name && <div className="form-error">{formErrors.name}</div>}
                 </div>
 
                 {/* Subscription Plan selection — dropdown */}
@@ -1590,11 +1658,9 @@ export default function CompanyRegistration() {
               <table>
                 <thead>
                   <tr>
-                    <th style={{ width: 90 }}>ID</th>
                     <th style={{ width: 120 }}>Unique Code</th>
                     <th>Company</th>
                     <th>Owner &amp; Contact</th>
-                    <th>Business Type</th>
                     <th>GST / PAN</th>
                     <th>Documents</th>
                     <th>Submitted</th>
@@ -1605,7 +1671,7 @@ export default function CompanyRegistration() {
                 <tbody>
                   {apiLoading && filtered.length === 0 && (
                     <tr>
-                      <td colSpan={10}>
+                      <td colSpan={8}>
                         <div className="table-empty">
                           <div className="table-empty-icon">
                             <RefreshCw style={{ width: 20, animation: 'spin 1s linear infinite' }} />
@@ -1618,7 +1684,7 @@ export default function CompanyRegistration() {
 
                   {!apiLoading && filtered.length === 0 && (
                     <tr>
-                      <td colSpan={10}>
+                      <td colSpan={8}>
                         <div className="table-empty">
                           <div className="table-empty-icon">
                             <Building2 style={{ width: 20 }} />
@@ -1638,15 +1704,6 @@ export default function CompanyRegistration() {
 
                   {filtered.map(c => (
                     <tr key={c.id}>
-                      {/* ID */}
-                      <td>
-                        <span style={{
-                          display: 'inline-block',
-                          color: 'var(--primary)', fontWeight: 800, fontSize: 12,
-                          fontFamily: 'monospace', letterSpacing: '0.3px', whiteSpace: 'nowrap',
-                        }}>{c.id}</span>
-                      </td>
-
                       {/* Unique Code */}
                       <td>
                         {c.code && c.code !== '—' ? (
@@ -1684,15 +1741,6 @@ export default function CompanyRegistration() {
                           <Mail style={{ width: 11, color: 'var(--primary)', flexShrink: 0 }} />
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 180 }}>{c.email}</span>
                         </div>
-                      </td>
-
-                      {/* Business Type */}
-                      <td>
-                        <span style={{
-                          fontSize: 11, fontWeight: 600, padding: '3px 10px', borderRadius: 20,
-                          background: 'var(--bg)', border: '1px solid var(--border)',
-                          color: 'var(--text-muted)', whiteSpace: 'nowrap',
-                        }}>{c.bizType || '—'}</span>
                       </td>
 
                       {/* GST / PAN — merged, stacked and labelled */}
@@ -1828,6 +1876,14 @@ export default function CompanyRegistration() {
                             onClick={() => downloadCompany(c)}
                           ><Download style={{ width: 13 }} /></button>
 
+                          {/* Edit */}
+                          <button
+                            title="Edit"
+                            className="btn btn-secondary btn-xs"
+                            style={{ padding: '4px 7px', minWidth: 0, color: '#2563EB', borderColor: '#BFDBFE' }}
+                            onClick={() => openEdit(c)}
+                          ><Pencil style={{ width: 13 }} /></button>
+
                           {/* Delete */}
                           <button
                             title="Delete"
@@ -1912,7 +1968,6 @@ export default function CompanyRegistration() {
                       { label: 'Unique Code',   value: viewCompany.code || '—', mono: true },
                       { label: 'Company Name',  value: viewCompany.name },
                       { label: 'Owner',         value: viewCompany.owner },
-                      { label: 'Business Type', value: viewCompany.bizType || '—' },
                       { label: 'Mobile',        value: viewCompany.mobile },
                       { label: 'Email',         value: viewCompany.email },
                       { label: 'City',          value: [viewCompany.city, viewCompany.state].filter(Boolean).join(', ') || '—' },
@@ -1970,11 +2025,7 @@ export default function CompanyRegistration() {
                           className="form-control"
                           style={{ flex: 1, minWidth: 0, fontSize: 12 }}
                           value={viewCompany.plan}
-                          onChange={e => {
-                            const newPlan = e.target.value
-                            setCompanies(prev => prev.map(co => co.id === viewCompany.id ? { ...co, plan: newPlan } : co))
-                            setViewCompany(prev => ({ ...prev, plan: newPlan }))
-                          }}
+                          onChange={e => changePlan(viewCompany, e.target.value)}
                         >
                           {SUBSCRIPTION_PLANS.map(pl => (
                             <option key={pl.key} value={pl.key}>
@@ -2373,9 +2424,15 @@ export default function CompanyRegistration() {
             </div>
           )}
 
+          {editNotice && (
+            <div role="status" style={{ position: 'fixed', top: 20, right: 24, zIndex: 9999, background: '#ECFDF5', border: '1px solid #A7F3D0', color: '#059669', padding: '10px 18px', borderRadius: 10, fontWeight: 600, fontSize: 13 }}>
+              {editNotice}
+            </div>
+          )}
+
           {/* ── Edit Company Modal ── */}
           {editCompany && (
-            <div className="modal-overlay" onClick={() => setEditCompany(null)}>
+            <div className="modal-overlay" onClick={() => { if (!editSaving) setEditCompany(null) }}>
               <div className="modal" style={{ maxWidth: 580 }} onClick={e => e.stopPropagation()}>
                 <div className="modal-header">
                   <span className="modal-title"><Pencil style={{ width: 15 }} /> Edit Company — {editCompany.id}</span>
@@ -2386,15 +2443,6 @@ export default function CompanyRegistration() {
                     <div className="form-group">
                       <label className="form-label">Company Name *</label>
                       <input className="form-control" value={editForm.name} onChange={e => setEditForm(p => ({ ...p, name: lettersOnly(e.target.value) }))} />
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">Business Type <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(optional)</span></label>
-                      <input
-                        className="form-control"
-                        placeholder="e.g. Wholesaler, Retailer, Manufacturer…"
-                        value={editForm.bizType || ''}
-                        onChange={e => setEditForm(p => ({ ...p, bizType: lettersOnly(e.target.value) }))}
-                      />
                     </div>
                   </div>
                   <div className="form-row">
@@ -2451,21 +2499,47 @@ export default function CompanyRegistration() {
                     </div>
                     <div className="form-group">
                       <label className="form-label">Status</label>
-                      <select className="form-control" value={editForm.status} onChange={e => setEditForm(p => ({ ...p, status: e.target.value }))}>
-                        <option value="Pending">⏳ Pending</option>
-                        <option value="Approved">✅ Approved</option>
-                        <option value="Rejected">❌ Rejected</option>
-                      </select>
+                      <div className="form-control" style={{ background: 'var(--bg)', display: 'flex', alignItems: 'center' }}>
+                        <span className={`badge ${statusMeta[editForm.status]?.color || ''}`}>{editForm.status}</span>
+                      </div>
                     </div>
                   </div>
-                  <div className="form-group">
-                    <label className="form-label">Reviewed By</label>
-                    <input className="form-control" value={editForm.reviewedBy || ''} onChange={e => setEditForm(p => ({ ...p, reviewedBy: e.target.value }))} placeholder="Admin name" />
+                  {/* Owner login password — optional, only changed when typed */}
+                  <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, marginBottom: 4 }}>
+                      <Lock style={{ width: 14 }} /> Change Password
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
+                      Sets the owner's login password. Leave empty to keep the current password.
+                    </div>
+                    <div className="form-row">
+                      <div className="form-group">
+                        <label className="form-label">New Password</label>
+                        <div style={{ position: 'relative' }}>
+                          <input className="form-control" type={editPwd.show ? 'text' : 'password'} autoComplete="new-password"
+                            placeholder="At least 8 characters" value={editPwd.next} style={{ paddingRight: 34 }}
+                            onChange={e => setEditPwd(p => ({ ...p, next: e.target.value }))} />
+                          <button type="button" className="btn-ghost" title={editPwd.show ? 'Hide' : 'Show'}
+                            aria-label={editPwd.show ? 'Hide password' : 'Show password'}
+                            onClick={() => setEditPwd(p => ({ ...p, show: !p.show }))}
+                            style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', padding: 4 }}>
+                            {editPwd.show ? <EyeOff style={{ width: 14 }} /> : <Eye style={{ width: 14 }} />}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">Confirm Password</label>
+                        <input className="form-control" type={editPwd.show ? 'text' : 'password'} autoComplete="new-password"
+                          placeholder="Type it again" value={editPwd.confirm}
+                          onChange={e => setEditPwd(p => ({ ...p, confirm: e.target.value }))} />
+                      </div>
+                    </div>
                   </div>
+                  {editError && <div className="alert alert-danger" role="alert" style={{ margin: 0 }}>{editError}</div>}
                 </div>
                 <div className="modal-footer">
-                  <button className="btn btn-secondary btn-sm" onClick={() => setEditCompany(null)}><X style={{ width: 13 }} /> Cancel</button>
-                  <button className="btn btn-primary btn-sm" onClick={saveEdit}><Save style={{ width: 13 }} /> Save Changes</button>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setEditCompany(null)} disabled={editSaving}><X style={{ width: 13 }} /> Cancel</button>
+                  <button className="btn btn-primary btn-sm" onClick={saveEdit} disabled={editSaving}><Save style={{ width: 13 }} /> {editSaving ? 'Saving…' : 'Save Changes'}</button>
                 </div>
               </div>
             </div>

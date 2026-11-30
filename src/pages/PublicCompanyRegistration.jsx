@@ -256,13 +256,7 @@ export default function PublicCompanyRegistration() {
                   <input className="form-control" placeholder="e.g. Tiles World Pvt Ltd" value={form.name} onChange={e => set('name', lettersOnly(e.target.value))} />
                   {errors.name && <div className="form-error">{errors.name}</div>}
                 </div>
-                <div className="form-group">
-                  <label className="form-label">Company Type *</label>
-                  <select className="form-control" value={form.bizType} onChange={e => set('bizType', e.target.value)}>
-                    <option value="Wholesaler">Wholesaler</option>
-                    <option value="Retailer">Retailer</option>
-                  </select>
-                </div>
+                {/* Company Type (Wholesaler / Retailer) is not asked; companies are saved as Wholesaler (default bizType). */}
               </div>
 
               <div className="form-row">

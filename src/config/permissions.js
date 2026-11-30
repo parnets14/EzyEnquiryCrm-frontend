@@ -17,14 +17,14 @@ export const MODULES = {
   // Company
   COMPANY_REGISTRATION: 'company', BRANCH_MANAGEMENT: 'branch', USER_MANAGEMENT: 'users', ROLE_PERMISSIONS: 'users',
   // App management
-  STAFF_MGMT: 'staff_mgmt', WHOLESALER_MGMT: 'wholesaler_mgmt', RETAILER_MGMT: 'retailer_mgmt',
+  STAFF_MGMT: 'staff_mgmt',
   // Products
   PRODUCTS: 'products',
   // Purchases
   SUPPLIERS: 'suppliers', PURCHASES: 'purchases', PURCHASE_REPORTS: 'purchase_reports',
   // Inventory
   INVENTORY: 'inventory', STOCK_TRANSFER: 'stock_transfer', WAREHOUSES: 'warehouses',
-  DAMAGE_BREAKAGE: 'damage_breakage', INVENTORY_REPORTS: 'inventory_reports',
+  DAMAGE_BREAKAGE: 'damage_breakage',
   // Sales & Orders
   ENQUIRIES: 'enquiries', ORDERS: 'orders', DISPATCHES: 'dispatches',
   // Finance
@@ -49,9 +49,8 @@ export const MODULES = {
   CATEGORIES: 'products', BRANDS: 'products',
   PURCHASE_DASHBOARD: 'purchases', PURCHASE_REQUISITION: 'purchases', PURCHASE_ORDERS: 'purchases',
   GRN: 'purchases', QUALITY_INSPECTION: 'purchases', PURCHASE_INVOICE: 'purchases', PURCHASE_RETURN: 'purchases',
-  INVENTORY_DASHBOARD: 'inventory', UNIT_CONVERSION: 'inventory', RACK_BIN: 'inventory',
-  OPENING_STOCK: 'inventory', STOCK_LEDGER: 'inventory', STOCK_ADJUSTMENT: 'inventory',
-  BATCH_LOT: 'inventory', SHADE_CALIBER: 'inventory',
+  INVENTORY_DASHBOARD: 'inventory',
+  
   PRODUCT_SEARCH: 'products', ATTENDANCE: 'employees', SALARY: 'employees',
 }
 
@@ -72,10 +71,10 @@ const COMMON = [M.DASHBOARD, M.PROFILE, M.NOTIFICATIONS]
 export const ROLE_VIEW_MODULES = {
   'Super Admin': '*',
   'Company Owner': '*',
-  'Manager': [...COMMON, M.PRODUCTS, M.SUPPLIERS, M.PURCHASES, M.PURCHASE_REPORTS, M.INVENTORY, M.STOCK_TRANSFER, M.WAREHOUSES, M.DAMAGE_BREAKAGE, M.INVENTORY_REPORTS, M.ENQUIRIES, M.ORDERS, M.DISPATCHES, M.CUSTOMERS, M.LEADS, M.FOLLOWUPS, M.EMPLOYEE_MASTER, M.EMPLOYEE_MANAGEMENT, M.REPORT_CENTER, M.STAFF_MGMT, M.STONE_CALC],
-  'Accountant': [...COMMON, M.PRODUCTS, M.SUPPLIERS, M.PURCHASES, M.PURCHASE_REPORTS, M.INVENTORY, M.INVENTORY_REPORTS, M.CUSTOMERS, M.ENQUIRIES, M.QUOTATIONS, M.INVOICES, M.SALES, M.EXPENSES, M.PAYMENTS, M.ACCOUNTS, M.PROFIT_LOSS, M.REPORT_CENTER, M.DOCUMENTS, M.STONE_CALC],
+  'Manager': [...COMMON, M.PRODUCTS, M.SUPPLIERS, M.PURCHASES, M.PURCHASE_REPORTS, M.INVENTORY, M.STOCK_TRANSFER, M.WAREHOUSES, M.DAMAGE_BREAKAGE, M.ENQUIRIES, M.ORDERS, M.DISPATCHES, M.CUSTOMERS, M.LEADS, M.FOLLOWUPS, M.EMPLOYEE_MASTER, M.EMPLOYEE_MANAGEMENT, M.REPORT_CENTER, M.STAFF_MGMT, M.STONE_CALC],
+  'Accountant': [...COMMON, M.PRODUCTS, M.SUPPLIERS, M.PURCHASES, M.PURCHASE_REPORTS, M.INVENTORY, M.CUSTOMERS, M.ENQUIRIES, M.QUOTATIONS, M.INVOICES, M.SALES, M.EXPENSES, M.PAYMENTS, M.ACCOUNTS, M.PROFIT_LOSS, M.REPORT_CENTER, M.DOCUMENTS, M.STONE_CALC],
   'Sales Executive': [...COMMON, M.PRODUCTS, M.ENQUIRIES, M.ORDERS, M.CUSTOMERS, M.LEADS, M.FOLLOWUPS, M.QUOTATIONS, M.INVENTORY, M.STONE_CALC],
-  'Warehouse Staff': [...COMMON, M.WAREHOUSES, M.INVENTORY, M.STOCK_TRANSFER, M.DAMAGE_BREAKAGE, M.INVENTORY_REPORTS, M.ORDERS, M.DISPATCHES, M.STONE_CALC],
+  'Warehouse Staff': [...COMMON, M.WAREHOUSES, M.INVENTORY, M.STOCK_TRANSFER, M.DAMAGE_BREAKAGE, M.ORDERS, M.DISPATCHES, M.STONE_CALC],
   'Retailer': [...COMMON, M.ENQUIRIES, M.ORDERS, M.STONE_CALC],
   'Wholesaler': [...COMMON, M.PRODUCTS, M.INVENTORY, M.ENQUIRIES, M.ORDERS, M.STONE_CALC],
 }
@@ -201,8 +200,6 @@ export const PERMISSION_CATALOG = [
   { key: 'users', label: 'User & Role Management', category: 'Company Management', actions: [a('view', 'View'), a('create', 'Add User'), a('edit', 'Edit User'), a('delete', 'Delete User'), a('reset_password', 'Reset Password'), a('assign_role', 'Assign Role'), a('manage_permissions', 'Manage Permissions')] },
   // App Management
   { key: 'staff_mgmt',      label: 'Staff Management',      category: 'App Management', actions: [a('view', 'View'), a('create', 'Add Staff'),     a('edit', 'Edit'), a('delete', 'Delete'), a('reset_password', 'Reset Password')] },
-  { key: 'wholesaler_mgmt', label: 'Wholesaler Management', category: 'App Management', actions: [a('view', 'View'), a('create', 'Add Wholesaler'), a('edit', 'Edit'), a('delete', 'Delete'), a('approve', 'Approve'), a('reject', 'Reject')] },
-  { key: 'retailer_mgmt',   label: 'Retailer Management',   category: 'App Management', actions: [a('view', 'View'), a('create', 'Add Retailer'),  a('edit', 'Edit'), a('delete', 'Delete'), a('approve', 'Approve'), a('reject', 'Reject')] },
   // Products
   { key: 'products', label: 'Product Management', category: 'Product Management', actions: [a('view', 'View'), a('create', 'Add'), a('edit', 'Edit'), a('delete', 'Delete'), a('view_deleted', 'View Recycle Bin'), a('restore', 'Restore'), a('export', 'Download / Export')] },
   // Purchases
@@ -214,7 +211,6 @@ export const PERMISSION_CATALOG = [
   { key: 'stock_transfer', label: 'Stock Transfer', category: 'Inventory', actions: [a('view', 'View'), a('transfer', 'Create Transfer'), a('approve', 'Approve'), a('complete', 'Complete'), a('cancel', 'Cancel'), a('delete', 'Delete')] },
   { key: 'warehouses', label: 'Warehouse Management', category: 'Inventory', actions: [a('view', 'View'), a('create', 'Add'), a('edit', 'Edit'), a('delete', 'Delete'), a('view_stock', 'View Stock')] },
   { key: 'damage_breakage', label: 'Damaged Stock', category: 'Inventory', actions: [a('view', 'View'), a('create', 'Record Damage'), a('approve', 'Approve'), a('export', 'Export')] },
-  { key: 'inventory_reports', label: 'Inventory Reports', category: 'Inventory', actions: [a('view', 'View Reports'), a('export', 'Export')] },
   // Sales & Orders
   { key: 'enquiries', label: 'Enquiry Management', category: 'Sales & Orders', actions: [a('view', 'View'), a('create', 'Create'), a('edit', 'Edit'), a('delete', 'Delete'), a('reply', 'Reply'), a('offer', 'Send Offer'), a('close', 'Close / Cancel'), a('convert', 'Convert to Order')] },
   { key: 'orders', label: 'Order Management', category: 'Sales & Orders', actions: [a('view', 'View'), a('create', 'Create'), a('edit', 'Edit'), a('delete', 'Delete'), a('approve', 'Approve'), a('pick', 'Pick'), a('sort', 'Sort'), a('pack', 'Pack'), a('invoice', 'Generate Invoice'), a('dispatch', 'Dispatch'), a('deliver', 'Deliver'), a('cancel', 'Cancel')] },

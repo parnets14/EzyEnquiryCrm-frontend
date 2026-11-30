@@ -4,6 +4,8 @@ import { enquiryApi } from '../api'
 import ShowroomEnquiries from './ShowroomEnquiries'
 import NewProductEnquiryModal from '../components/NewProductEnquiryModal'
 import PriceNegotiation, { isProductEnquiry } from '../components/PriceNegotiation'
+import CreatePOModal from '../components/CreatePOModal'
+import { canRaisePO, poCandidates, enquiryPoNumber } from '../utils/poLogic'
 import { enquirySeen } from '../utils/enquirySeen'
 import { Plus, Search, Eye, ArrowRight, ArrowRightLeft, MessageCircle, CheckCircle, X, LayoutList, Sparkles, ScanEye, Reply, Handshake, BadgeCheck, Ban, Package, Trash2, Edit2, Send, DollarSign, Box, Truck, FileText, Clock, CheckCircle2, MapPin, Phone, Mail, Calendar } from 'lucide-react'
 
@@ -283,20 +285,13 @@ export default function EnquiryManagement({
 
   // ── New Enquiry: company → authorised products → 60-minute hold → submit ──
   const [showProductEnquiry, setShowProductEnquiry] = useState(false)
-  const [poBusyId, setPoBusyId] = useState(null)
-  const createPO = async (e) => {
-    if (!window.confirm(`Create a purchase order for ${enqProduct(e) || 'this product'} × ${e.qty} ${e.unit || ''} at ₹${Number(e.approved_price || e.offered_price || e.list_price || 0).toLocaleString('en-IN')}${e.price_status === 'approved' ? ' (approved price)' : ''}?`)) return
-    setPoBusyId(eid(e))
-    try {
-      const res = await enquiryApi.createPurchaseOrder(eid(e))
-      const order = res?.data || res
-      toast(`✓ Purchase order ${order?.order_code || ''} sent to ${e.company_id?.name || 'the seller'}`)
-      await fetchAll?.()
-    } catch (err) {
-      toast(`Error: ${err?.response?.data?.message || 'Could not create the purchase order.'}`)
-    } finally {
-      setPoBusyId(null)
-    }
+  // Create PO: opens the PO dialog with every enquiry of the same seller that can go on it.
+  const [poFor, setPoFor] = useState(null)
+  const createPO = (e) => setPoFor(e)
+  const poDone = async (po, msg) => {
+    setPoFor(null)
+    toast(`✓ ${msg || `Purchase order ${po?.po_number || ''} saved`}`)
+    await fetchAll?.()
   }
 
   // After a price suggestion / approval: refresh the list and the open detail view.
@@ -903,10 +898,15 @@ export default function EnquiryManagement({
                           <ArrowRight style={{ width: 13 }} />Order
                         </button>
                       )}
-                      {enqIsBuyerRow(e, user) && !enqOrderId(e) && e.price_status !== 'pending' && (['Replied', 'Negotiation', 'Confirmed'].includes(e.status) || e.price_status === 'approved') && (
-                        <button className="btn btn-primary btn-xs" title="Create Purchase Order" disabled={poBusyId === eid(e)} onClick={() => createPO(e)}>
-                          <FileText style={{ width: 13 }} />{poBusyId === eid(e) ? '…' : 'Create PO'}
+                      {enqIsBuyerRow(e, user) && canRaisePO(e, user) && (
+                        <button className="btn btn-primary btn-xs" title="Create Purchase Order" onClick={() => createPO(e)}>
+                          <FileText style={{ width: 13 }} />Create PO
                         </button>
+                      )}
+                      {!enqOrderId(e) && enquiryPoNumber(e) && (
+                        <span className="badge badge-blue" style={{ fontSize: 10 }} title={`Purchase order ${enquiryPoNumber(e)}${e.po_id?.status ? ` · ${e.po_id.status}` : ''}`}>
+                          PO {enquiryPoNumber(e)}{e.po_id?.status ? ` · ${e.po_id.status}` : ''}
+                        </span>
                       )}
                       {enqOrderId(e) && (
                         <span className="badge badge-green" style={{ fontSize: 10 }}
@@ -1655,6 +1655,17 @@ export default function EnquiryManagement({
       {/* ══════════════════════════════════════════════════════
           NEW ENQUIRY MODAL  (Day 12 — Retailer Enquiry Form)
       ══════════════════════════════════════════════════════ */}
+      {/* Marketplace PO from one or more enquiries of the same seller */}
+      {poFor && (
+        <CreatePOModal
+          mode="create"
+          candidates={poCandidates(enquiries, poFor, user)}
+          initialIds={[eid(poFor)]}
+          user={user}
+          onClose={() => setPoFor(null)}
+          onDone={poDone}
+        />
+      )}
       {showProductEnquiry && (
         <NewProductEnquiryModal
           onClose={() => setShowProductEnquiry(false)}

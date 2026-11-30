@@ -140,11 +140,11 @@ export const TaxInvoicePaper = forwardRef(function TaxInvoicePaper({ document: d
             <Party label="Buyer (Bill to)" p={d.buyer} />
           </div>
           <div className="right">
-            <Cell left label="Invoice No." value={h.invoice_no} />
+            <Cell left label={d.labels?.invoice_no || 'Invoice No.'} value={h.invoice_no} />
             <Cell label="Dated" value={dmy(h.date)} />
             <Cell left label="Delivery Note" value={h.delivery_note} />
             <Cell label="Mode/Terms of Payment" value={h.mode_of_payment} />
-            <Cell left label="Reference No. & Date." value={refText} />
+            <Cell left label={d.labels?.reference || 'Reference No. & Date.'} value={refText} />
             <Cell label="Other References" value={h.other_references} />
             <Cell left label="Buyer's Order No." value={h.buyers_order_no} />
             <Cell label="Dated" value={orderDate} />

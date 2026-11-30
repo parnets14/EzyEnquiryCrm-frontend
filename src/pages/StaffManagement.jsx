@@ -8,7 +8,7 @@ import {
   Users, UserPlus, Phone, Mail, Lock, Shield, Search, Trash2,
   RefreshCw, CheckCircle, XCircle, Eye, EyeOff, X, Check,
   Send, ShieldCheck, Clock, AlertCircle, User, Layers,
-  ChevronLeft, ChevronRight,
+  ChevronLeft, ChevronRight, Wallet, Target, Percent, Plus, Tag, Package,
 } from 'lucide-react'
 import { userApi } from '../api/userApi'
 import { invoiceApi } from '../api/financeApi'

@@ -794,7 +794,7 @@ export default function OrderManagement({
                 })
                 return (
                 <tr key={ordId(o)}>
-                  <td style={{color:'var(--primary)',fontWeight:700,whiteSpace:'nowrap'}}>{ordCode(o)}</td>
+                  <td style={{color:'var(--primary)',fontWeight:700,whiteSpace:'nowrap'}}>{ordCode(o)}{o.po_number && <div title="Created from this buyer's purchase order" style={{fontSize:10.5,fontWeight:600,color:'#1D4ED8'}}>PO {o.po_number}</div>}</td>
                   <td>
                     <div className="user-name">{ordCustomer(o)}</div>
                     <div className="user-role">{o.customer_mobile||''}</div>
@@ -1130,7 +1130,7 @@ export default function OrderManagement({
           <div className="modal" style={{maxWidth:640}} onClick={e=>e.stopPropagation()}>
             <div className="modal-header">
               <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}>
-                <span className="modal-title">{ordCode(selected)}</span>
+                <span className="modal-title">{ordCode(selected)}{selected?.po_number ? ` · from PO ${selected.po_number}` : ''}</span>
                 {/* Inline status update in modal header */}
                 {['Delivered','Cancelled'].includes(selected.status) ? (
                   <span className={`badge ${STATUS_COLOR[toDisplay(selected.status)]||'badge-gray'}`}>

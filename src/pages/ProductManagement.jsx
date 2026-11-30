@@ -88,6 +88,8 @@ const EMPTY_FORM = {
   min_stock_level:'', reorder_level:'',
   explicit_product_type: '',
   attributes: {},
+  // New products only: stock put into the chosen warehouse when the product is saved.
+  opening_stock:'', warehouse_id:'',
 }
 
 function imgUrl(p) {
@@ -977,7 +979,8 @@ function ProductFormModal({ editProduct, brands, categories, subCategories, ware
   }
 
   // A category must be picked before the spec fields are meaningful.
-  const categoryChosen = !!form.category_id
+  // Without a category, the Product Type decides the specification fields.
+  const categoryChosen = !!form.category_id || !!form.explicit_product_type
 
   // Gate: the rest of the form only appears once Category, Sub-Category and Brand
   // are chosen. Sub-Category is only required when the picked category actually
@@ -995,7 +998,6 @@ function ProductFormModal({ editProduct, brands, categories, subCategories, ware
     !!editProduct ||   // editing: always show full form immediately
     (
       !!form.explicit_product_type &&
-      !!form.category_id &&
       !!form.brand_id &&
       subCategorySatisfied
     )
@@ -1216,11 +1218,17 @@ function ProductFormModal({ editProduct, brands, categories, subCategories, ware
     const e = {}
     if (!form.name.trim()) e.name = 'Product name is required'
     if (!form.brand_id)    e.brand_id = 'Brand is required'
-    if (!form.category_id) e.category_id = 'Category is required'
+    // Category is optional (older / imported products may have none).
     if (categoryHasSubs && !form.sub_category_id && !(editProduct && !editProduct.sub_category_id)) {
       e.sub_category_id = 'Sub-category is required'
     }
     if (!form.unit)        e.unit = 'Unit is required'
+    // A bare number here is a quantity typed in the wrong box; stock goes in Opening Stock.
+    else if (/^\s*\d+(\.\d+)?\s*$/.test(String(form.unit))) {
+      e.unit = editProduct
+        ? 'Unit is the unit of measure (Box, Sq Ft, Piece…), not a quantity. Change stock in Inventory › Stock (In / Out).'
+        : 'Unit is the unit of measure (Box, Sq Ft, Piece…), not a quantity. Put the quantity in Opening Stock below.'
+    }
     if (!form.explicit_product_type) e.explicit_product_type = 'Product Type is required'
 
     // Required category-specific fields.
@@ -1240,6 +1248,14 @@ function ProductFormModal({ editProduct, brands, categories, subCategories, ware
     if (reorder !== '' && reorder !== null && reorder !== undefined) {
       if (!Number.isFinite(Number(reorder)) || Number(reorder) < 0) {
         e.reorder_level = 'Enter a valid number (0 or more)'
+      }
+    }
+    // Opening stock (new products only): a quantity above 0 needs a warehouse.
+    if (!editProduct) {
+      const qty = form.opening_stock
+      if (qty !== '' && qty != null) {
+        if (!Number.isFinite(Number(qty)) || Number(qty) < 0) e.opening_stock = 'Enter a valid quantity (0 or more)'
+        else if (Number(qty) > 0 && !form.warehouse_id) e.warehouse_id = 'Select the warehouse for the opening stock'
       }
     }
     return e
@@ -1327,6 +1343,12 @@ function ProductFormModal({ editProduct, brands, categories, subCategories, ware
 
     if (!editProduct) {
       if (form.code.trim()) payload.code = form.code.trim()
+      // The backend creates the stock record in this warehouse together with the product.
+      const qty = Number(form.opening_stock)
+      if (form.opening_stock !== '' && qty > 0) {
+        payload.opening_stock = qty
+        payload.warehouse_id  = form.warehouse_id
+      }
     }
 
     await onSave(payload)
@@ -1411,7 +1433,7 @@ function ProductFormModal({ editProduct, brands, categories, subCategories, ware
             {/* Category */}
             <div>
               <SearchableSelect
-                label="Category" required
+                label="Category"
                 placeholder="Search categories..."
                 value={form.category_id}
                 onChange={v => {
@@ -1492,7 +1514,7 @@ function ProductFormModal({ editProduct, brands, categories, subCategories, ware
               marginTop:16, padding:'16px 18px', background:'var(--bg)',
               border:'1px dashed var(--border)', borderRadius:8, fontSize:13, color:'var(--text-muted)',
             }}>
-              Please select <strong>Product Type</strong>, <strong>Category</strong>{categoryHasSubs ? <>, <strong>Sub-Category</strong></> : ''} and <strong>Brand</strong> to continue adding the product details.
+              Please select <strong>Product Type</strong>{categoryHasSubs ? <>, <strong>Sub-Category</strong></> : ''} and <strong>Brand</strong> to continue adding the product details (Category is optional).
             </div>
           )}
 
@@ -1692,6 +1714,51 @@ function ProductFormModal({ editProduct, brands, categories, subCategories, ware
             <PriceInput label="Purchase Rate"   value={form.purchase_rate}   onChange={v=>set('purchase_rate',v)} />
             <PriceInput label="MRP"             value={form.mrp}             onChange={v=>set('mrp',v)} />
           </div>
+
+          {/* OPENING STOCK — new products only; editing stock is done in Inventory */}
+          {!editProduct && (() => {
+            const activeWarehouses = warehouses.filter(w => w.is_active !== false)
+            return (<>
+              <FormSection title="Opening Stock" />
+              {activeWarehouses.length === 0 ? (
+                <div style={{ fontSize:12.5, color:'#9A3412', background:'#FFF7ED', border:'1px solid #FED7AA', borderRadius:8, padding:'10px 12px' }}>
+                  No active warehouse yet. Add one in Inventory › Warehouses to put opening stock in while creating a product.
+                  You can still save the product now and add stock later.
+                </div>
+              ) : (
+                <div style={{ display:'grid', gridTemplateColumns:'repeat(2,1fr)', gap:16 }}>
+                  <div>
+                    <label className="form-label">Opening Stock{form.unit ? ` (${form.unit})` : ''}</label>
+                    <input type="number" min="0" step="any" name="opening_stock"
+                      className={`form-control${errors.opening_stock ? ' error' : ''}`}
+                      placeholder="0 = no stock yet"
+                      value={form.opening_stock}
+                      onChange={e => {
+                        const v = e.target.value
+                        set('opening_stock', v)
+                        // Only one warehouse: choose it for the user.
+                        if (Number(v) > 0 && !form.warehouse_id && activeWarehouses.length === 1) set('warehouse_id', String(activeWarehouses[0]._id))
+                      }} />
+                    {errors.opening_stock && <span className="form-error">{errors.opening_stock}</span>}
+                  </div>
+                  <div>
+                    <label className="form-label">Warehouse {Number(form.opening_stock) > 0 && <span style={{ color:'var(--danger)' }}>*</span>}</label>
+                    <select name="warehouse_id" className={`form-control${errors.warehouse_id ? ' error' : ''}`}
+                      value={form.warehouse_id} onChange={e => set('warehouse_id', e.target.value)}>
+                      <option value="">Select warehouse</option>
+                      {activeWarehouses.map(w => (
+                        <option key={w._id} value={w._id}>{w.name}{w.warehouse_code ? ` (${w.warehouse_code})` : ''}</option>
+                      ))}
+                    </select>
+                    {errors.warehouse_id && <span className="form-error">{errors.warehouse_id}</span>}
+                  </div>
+                  <div style={{ gridColumn:'1 / -1', fontSize:11.5, color:'var(--text-muted)' }}>
+                    This quantity goes into the selected warehouse as soon as the product is saved and shows in Inventory › Stock (In / Out).
+                  </div>
+                </div>
+              )}
+            </>)
+          })()}
 
           </>)}
 
@@ -3454,8 +3521,8 @@ export default function ProductManagement({
 
           .pm-compact thead th {
             padding: 9px 12px !important;
-            background: linear-gradient(135deg,#1E2D4A,#01152D) !important;
-            color: #CBD9EC !important;
+            background: #333333 !important;
+            color: #FFFFFF !important;
             font-size: 10px; font-weight: 800; letter-spacing: .6px;
             border: none !important;
             position: sticky; top: 0; z-index: 2;

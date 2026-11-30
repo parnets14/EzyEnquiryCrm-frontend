@@ -16,12 +16,13 @@
  */
 import { useEffect, useState } from 'react'
 import { ShieldAlert } from 'lucide-react'
+import { Navigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { canAccess, onPermissionsChange, planAllows, isSubscriptionReady } from '../config/permissions'
 import UpgradeRequired from './UpgradeRequired'
 
 // `planOnly`: only the subscription is checked (used for self-service pages with no role permission).
-export default function RequireAccess({ module, feature, planOnly = false, children }) {
+export default function RequireAccess({ module, feature, planOnly = false, superAdminOnly = false, children }) {
   const { user } = useAuth()
   const role = user?.role || ''
 
@@ -33,6 +34,9 @@ export default function RequireAccess({ module, feature, planOnly = false, child
   if (!isSubscriptionReady(role)) {
     return <div style={{ padding: 48, textAlign: 'center', color: '#64748B', fontSize: 14 }}>Loading your plan…</div>
   }
+
+  // Platform-only pages: company logins are sent to their dashboard.
+  if (superAdminOnly && role !== 'Super Admin') return <Navigate to="/dashboard" replace />
 
   if (!planAllows(role, module, feature)) return <UpgradeRequired />
 

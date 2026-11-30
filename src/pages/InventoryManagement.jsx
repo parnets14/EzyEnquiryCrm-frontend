@@ -5,6 +5,11 @@ import {
 } from 'lucide-react'
 import { inventoryApi } from '../api/inventoryApi'
 import StockAdjustmentModal from '../components/StockAdjustmentModal'
+import { useAuth } from '../context/AuthContext'
+
+// Testing tool: select + delete stock rows. Only in `npm run dev` (never in the
+// Netlify build); the server also refuses unless ALLOW_STOCK_DELETE=true.
+const DELETE_TOOL = import.meta.env.DEV
 
 const PAGE_SIZE = 10
 
@@ -50,8 +55,13 @@ export default function InventoryManagement() {
   const [viewDetail, setViewDetail] = useState(null)   // fetched detail (+movements)
   const [viewLoading, setViewLoading] = useState(false)
 
+  const { user } = useAuth()
+  const canDelete = DELETE_TOOL && ['Super Admin', 'Company Owner'].includes(user?.role)
+  const [selected, setSelected] = useState(() => new Set())
+  const [deleting, setDeleting] = useState(false)
+  const [deleteMsg, setDeleteMsg] = useState('')
   const [inventory,  setInventory]  = useState([])
-  const [summary,    setSummary]    = useState(null)
+  const [, setSummary] = useState(null)   // tiles now add up the listed rows
   const [warehouses, setWarehouses] = useState([])
   const [loading,    setLoading]    = useState(false)
 
@@ -67,7 +77,8 @@ export default function InventoryManagement() {
   const loadInventory = useCallback(async () => {
     setLoading(true)
     try {
-      const params = { limit: 500, _t: Date.now() }
+      // Load every stock row (was 500), so the list and tiles are never cut off.
+      const params = { limit: 5000, _t: Date.now() }
       if (warehouseFilter !== 'all') params.warehouse_id = warehouseFilter
       const [invRes, sumRes, whRes] = await Promise.allSettled([
         inventoryApi.list(params),
@@ -115,16 +126,53 @@ export default function InventoryManagement() {
   const safePage    = Math.min(page, totalPages)
   const paged       = filtered.slice((safePage - 1) * pageSize, safePage * pageSize)
 
+  // ── Select + delete (testing tool) ──────────────────────
+  const rowId = inv => String(inv._id || inv.id || '')
+  const allIds = filtered.map(rowId).filter(Boolean)
+  const allSelected = allIds.length > 0 && allIds.every(id => selected.has(id))
+  const toggleAll = () => setSelected(allSelected ? new Set() : new Set(allIds))
+  const toggleOne = id => setSelected(prev => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id); else next.add(id)
+    return next
+  })
+  const deleteSelected = async () => {
+    const ids = [...selected]
+    if (!ids.length) return
+    if (!window.confirm(`Delete stock of ${ids.length} selected row(s)? This cannot be undone.`)) return
+    setDeleting(true); setDeleteMsg('')
+    try {
+      const res = await inventoryApi.bulkDelete(ids)
+      const d = res?.data || res || {}
+      const skipped = d.skipped?.length ? ` ${d.skipped.length} skipped (stock held for open orders).` : ''
+      setDeleteMsg(`✓ ${d.deleted ?? 0} stock row(s) deleted.${skipped}`)
+      setSelected(new Set())
+      loadInventory()
+    } catch (e) {
+      setDeleteMsg(e?.response?.data?.message || 'Delete failed.')
+    } finally { setDeleting(false) }
+  }
+
   // ── KPI totals (prefer server summary, fall back to rows) ─
+  // Tiles add up exactly the rows the table can show (same search + warehouse
+  // filter, ignoring the status tile itself so the other tiles do not drop to 0).
+  // Available = the sum of the "Available" column; items = number of rows.
   const kpis = useMemo(() => {
-    const rows = inventory
+    const q = search.trim().toLowerCase()
+    const rows = inventory.filter(inv => {
+      if (!inv.product_id) return false
+      if (!q) return true
+      return [inv.product_name, inv.product_code, inv.brand_name, inv.category_name, inv.warehouse_name]
+        .some(v => (v || '').toLowerCase().includes(q))
+    })
     return {
-      available: summary?.total_available ?? rows.reduce((a, r) => a + availOf(r), 0),
-      damaged:   summary?.total_blocked   ?? rows.reduce((a, r) => a + (Number(r.blocked_stock) || 0), 0),
-      low:       summary?.low_stock       ?? rows.filter(r => stockStatus(r) === 'low').length,
-      out:       summary?.out_of_stock    ?? rows.filter(r => stockStatus(r) === 'out').length,
+      items:     rows.length,
+      available: rows.reduce((a, r) => a + availOf(r), 0),
+      damaged:   rows.reduce((a, r) => a + (Number(r.blocked_stock) || 0), 0),
+      low:       rows.filter(r => stockStatus(r) === 'low').length,
+      out:       rows.filter(r => stockStatus(r) === 'out').length,
     }
-  }, [inventory, summary])
+  }, [inventory, search])
 
 
   // ── Quick adjust submit ──────────────────────────────────
@@ -238,10 +286,10 @@ export default function InventoryManagement() {
     orange: { bg: '#FFF7ED', iconBg: '#FFEDD5', iconColor: '#EA580C', textColor: '#C2410C', borderColor: '#FED7AA' },
   }
   const stats = [
-    { label: 'Available Stock', val: fmtN(kpis.available), tone: 'green',  icon: Boxes,         filterKey: 'all' },
-    { label: 'Low Stock SKUs',  val: fmtN(kpis.low),       tone: 'yellow', icon: AlertTriangle, filterKey: 'low' },
-    { label: 'Out of Stock',    val: fmtN(kpis.out),       tone: 'red',    icon: ShieldAlert,   filterKey: 'out' },
-    { label: 'Damaged / QC',    val: fmtN(kpis.damaged),   tone: 'orange', icon: PackageX,      filterKey: 'damaged' },
+    { label: 'Available Stock', val: fmtN(kpis.available), sub: `units across ${fmtN(kpis.items)} item${kpis.items === 1 ? '' : 's'}`, tone: 'green',  icon: Boxes, filterKey: 'all' },
+    { label: 'Low Stock SKUs',  val: fmtN(kpis.low),       sub: 'items',  tone: 'yellow', icon: AlertTriangle, filterKey: 'low' },
+    { label: 'Out of Stock',    val: fmtN(kpis.out),       sub: 'items',  tone: 'red',    icon: ShieldAlert,   filterKey: 'out' },
+    { label: 'Damaged / QC',    val: fmtN(kpis.damaged),   sub: 'units',  tone: 'orange', icon: PackageX,      filterKey: 'damaged' },
   ]
 
   return (
@@ -294,6 +342,7 @@ export default function InventoryManagement() {
               <div>
                 <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px', color: st.textColor, marginBottom: 2 }}>{s.label}</div>
                 <div style={{ fontSize: 22, fontWeight: 800, color: st.textColor, lineHeight: 1 }}>{s.val}</div>
+                {s.sub && <div style={{ fontSize: 10.5, color: st.textColor, opacity: 0.8, marginTop: 3 }}>{s.sub}</div>}
               </div>
             </div>
           )
@@ -371,6 +420,19 @@ export default function InventoryManagement() {
           </button>
         </div>
 
+        {canDelete && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 16px', borderBottom: '1px solid var(--border)', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={toggleAll} disabled={!allIds.length}>
+              {allSelected ? `Unselect all (${allIds.length})` : `Select all (${allIds.length})`}
+            </button>
+            <button type="button" className="btn btn-sm" disabled={!selected.size || deleting} onClick={deleteSelected}
+              style={{ background: selected.size ? '#DC2626' : '#FCA5A5', color: '#fff', fontWeight: 700 }}>
+              {deleting ? 'Deleting…' : `Delete selected${selected.size ? ` (${selected.size})` : ''}`}
+            </button>
+            {deleteMsg && <span style={{ fontSize: 12.5, fontWeight: 600, color: deleteMsg.startsWith('✓') ? '#059669' : '#DC2626' }}>{deleteMsg}</span>}
+          </div>
+        )}
+
         <style>{`
           /* ═══ Compact inventory table — same look as the Products table ═══ */
           .table-wrap.inv-compact { max-height: calc(100vh - 300px); overflow: auto; }
@@ -411,6 +473,7 @@ export default function InventoryManagement() {
           <table>
             <thead>
               <tr>
+                {canDelete && <th aria-label="Select" />}
                 <th>#</th>
                 <th>Code</th>
                 <th>Product</th>
@@ -430,13 +493,13 @@ export default function InventoryManagement() {
             </thead>
             <tbody>
               {loading && (
-                <tr><td colSpan={15} style={{ padding: 36, color: 'var(--text-muted)', fontWeight: 400 }}>
+                <tr><td colSpan={canDelete ? 16 : 15} style={{ padding: 36, color: 'var(--text-muted)', fontWeight: 400 }}>
                   <RefreshCw size={24} style={{ opacity: .3, display: 'block', margin: '0 auto 8px', animation: 'spin 1s linear infinite' }} />
                   Loading inventory…
                 </td></tr>
               )}
               {!loading && filtered.length === 0 && (
-                <tr><td colSpan={15} style={{ padding: 36, color: 'var(--text-muted)', fontWeight: 400 }}>
+                <tr><td colSpan={canDelete ? 16 : 15} style={{ padding: 36, color: 'var(--text-muted)', fontWeight: 400 }}>
                   <Package size={32} style={{ opacity: .2, display: 'block', margin: '0 auto 8px' }} />
                   {search || statusFilter !== 'all' || warehouseFilter !== 'all'
                     ? 'No matching records.'
@@ -460,12 +523,13 @@ export default function InventoryManagement() {
 
                 return (
                   <tr key={id}>
+                    {canDelete && <td><input type="checkbox" checked={selected.has(rowId(inv))} onChange={() => toggleOne(rowId(inv))} aria-label="Select row" /></td>}
                     <td style={{ color: '#64748B' }}>{rowNo}</td>
                     <td className="inv-code">{inv.product_code || dash}</td>
                     <td><div className="inv-name" title={inv.product_name || ''}>{inv.product_name || dash}</div></td>
                     <td>{inv.brand_name || dash}</td>
                     <td>{inv.warehouse_name || dash}</td>
-                    <td style={{ fontSize: 12 }}><AddedBy type={inv.added_by_type} name={inv.added_by_name} /></td>
+                    <td style={{ fontSize: 12 }}><AddedBy type={inv.added_by_type} name={inv.added_by_name} company={companyOf(inv)} /></td>
                     <td>{rate > 0 ? `₹${fmtN(rate)}` : dash}</td>
                     <td>{gst != null ? `${gst}%` : dash}</td>
                     <td style={{ color: '#0f766e' }}>{value > 0 ? `₹${fmtN(value)}` : dash}</td>
@@ -561,10 +625,15 @@ export default function InventoryManagement() {
 
               <div className="form-group">
                 <label className="form-label">Adjustment Quantity *</label>
-                <input className="form-control" type="number" step="any"
+                {/* Plain text box: changes only by typing (no scroll / arrow / spinner). Enter saves. */}
+                <input className="form-control" type="text" inputMode="decimal" autoComplete="off" autoFocus
                   placeholder="+ to add   /   − to remove"
                   value={adjForm.adjustment}
-                  onChange={e => setAdjForm(f => ({ ...f, adjustment: e.target.value }))}/>
+                  onChange={e => {
+                    const v = e.target.value.replace(/[^\d.-]/g, '')
+                    if (/^-?\d*\.?\d*$/.test(v)) setAdjForm(f => ({ ...f, adjustment: v }))
+                  }}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (!adjSaving) handleAdjust() } }}/>
                 {adjForm.adjustment && Number(adjForm.adjustment) !== 0 && (
                   <div style={{ marginTop:6, fontSize:12, fontWeight:600, color: Number(adjForm.adjustment) > 0 ? '#059669' : '#dc2626' }}>
                     {Number(adjForm.adjustment) > 0
@@ -748,7 +817,21 @@ function movementRef(m) {
 }
 
 /* ── "Added By" badge — Admin / Staff App / Retailer App + person name ── */
-function AddedBy({ type, name }) {
+/* Company that owns the stock row's product (name only).
+   The platform's own company ("EzyEnquiry Admin", code ADMIN-…) is shown as "EzyEnquiry". */
+function companyOf(inv) {
+  const co = inv.product_id && typeof inv.product_id === 'object' && typeof inv.product_id.company_id === 'object'
+    ? inv.product_id.company_id : null
+  const name = inv.added_by_company || co?.name || ''
+  const code = String(inv.added_by_company_code || co?.company_code || '').toUpperCase()
+  return code.startsWith('ADMIN') ? name.replace(/\s+admin$/i, '') : name
+}
+
+function AddedBy({ type, name, company }) {
+  // Only the company name; the old type badge is the fallback when it is unknown.
+  if (company) {
+    return <div style={{ fontSize: 12, fontWeight: 700, color: '#1E2D4A' }}>{company}</div>
+  }
   const t = String(type || '').toLowerCase()
   const cfg = t.includes('staff')
     ? { label: 'Staff App',    color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe' }

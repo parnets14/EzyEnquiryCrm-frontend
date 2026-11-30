@@ -33,6 +33,10 @@ export const companyApi = {
   update: (id, data) =>
     api.put(`/companies/${id}`, data).then(r => r.data),
 
+  // Super Admin: set the company owner's login password
+  setOwnerPassword: (id, new_password) =>
+    api.patch(`/companies/${id}/owner-password`, { new_password }).then(r => r.data),
+
   // ── Delete company (Super Admin only) ─────────────────────
   delete: (id) =>
     api.delete(`/companies/${id}`).then(r => r.data),

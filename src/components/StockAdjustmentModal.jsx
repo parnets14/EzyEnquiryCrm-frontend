@@ -118,26 +118,26 @@ export default function StockAdjustmentModal({ open, onClose, onSaved }) {
     }
   }, [open, load])
 
-  const pickerRows = useMemo(() => {
+  // Every product matching the search that is not added yet.
+  const pickerMatches = useMemo(() => {
     const added = new Set(lines.map(l => l.product_id))
     const q = pQuery.trim().toLowerCase()
-    return products
-      .filter(p => {
-        const pid = String(p._id || p.id || '')
-        if (added.has(pid)) return false
-        if (!q) return true
-        return (p.name || '').toLowerCase().includes(q) ||
-          (p.code || '').toLowerCase().includes(q) ||
-          (p.brand_name || p.brand_id?.name || '').toLowerCase().includes(q) ||
-          (p.category_name || p.category_id?.name || '').toLowerCase().includes(q)
-      })
-      .slice(0, 60)
+    return products.filter(p => {
+      const pid = String(p._id || p.id || '')
+      if (added.has(pid)) return false
+      if (!q) return true
+      return (p.name || '').toLowerCase().includes(q) ||
+        (p.code || '').toLowerCase().includes(q) ||
+        (p.brand_name || p.brand_id?.name || '').toLowerCase().includes(q) ||
+        (p.category_name || p.category_id?.name || '').toLowerCase().includes(q)
+    })
   }, [products, lines, pQuery])
+  const PICKER_SHOW = 300   // rows drawn in the list; "Add all" still adds every match
+  const pickerRows = useMemo(() => pickerMatches.slice(0, PICKER_SHOW), [pickerMatches])
 
-  const addLine = (p) => {
+  const toLine = (p) => {
     const pid = String(p._id || p.id || '')
-    if (lines.some(l => l.product_id === pid)) { setPicker(false); return }
-    setLines(prev => [...prev, {
+    return {
       product_id: pid,
       name:  p.name || '',
       code:  p.code || '',
@@ -145,8 +145,40 @@ export default function StockAdjustmentModal({ open, onClose, onSaved }) {
       image: imgUrl(p.image_urls || p.images),
       available: invByProduct[pid] || 0,
       qty: '',
-    }])
+    }
+  }
+  const addLine = (p) => {
+    const pid = String(p._id || p.id || '')
+    if (lines.some(l => l.product_id === pid)) { setPicker(false); return }
+    setLines(prev => [...prev, toLine(p)])
     setPicker(false); setPQuery('')
+  }
+  // "Add all": every product matching the search (not only the rows on screen).
+  const addAll = () => {
+    if (!pickerMatches.length) return
+    setLines(prev => {
+      const have = new Set(prev.map(l => l.product_id))
+      return [...prev, ...pickerMatches.filter(p => !have.has(String(p._id || p.id || ''))).map(toLine)]
+    })
+    setPicker(false); setPQuery('')
+  }
+  // Digits and one decimal point only.
+  const cleanQty = (v) => {
+    const s = String(v).replace(/[^\d.]/g, '')
+    const i = s.indexOf('.')
+    return i === -1 ? s : s.slice(0, i + 1) + s.slice(i + 1).replace(/\./g, '')
+  }
+  // Enter: go to the next product that still has no quantity; when all have one, save.
+  const onQtyEnter = (e, pid) => {
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    const i = lines.findIndex(l => l.product_id === pid)
+    const next = [...lines.slice(i + 1), ...lines.slice(0, i)].find(l => !(parseFloat(l.qty) > 0))
+    if (next && parseFloat(lines[i]?.qty) > 0) {
+      document.getElementById(`adj-qty-${next.product_id}`)?.focus()
+      return
+    }
+    if (!saving) save()
   }
   const updateLine = (pid, field, value) =>
     setLines(prev => prev.map(l => l.product_id === pid ? { ...l, [field]: value } : l))
@@ -291,9 +323,12 @@ export default function StockAdjustmentModal({ open, onClose, onSaved }) {
                           </td>
                           <td style={{ ...td, textAlign:'center', fontWeight:700, color:'#1d4ed8', fontSize:13 }}>{fmtN(l.available)}</td>
                           <td style={{ ...td, textAlign:'center' }}>
-                            <input className="form-control" type="number" min="0" step="any" style={{ width:100, textAlign:'center' }}
+                            {/* Plain text box: the number only changes by typing (no scroll / arrow / spinner). */}
+                            <input className="form-control" type="text" inputMode="decimal" autoComplete="off"
+                              id={`adj-qty-${l.product_id}`} style={{ width:100, textAlign:'center' }}
                               placeholder="0" value={l.qty}
-                              onChange={e => updateLine(l.product_id, 'qty', e.target.value.replace(/[^\d.]/g, ''))}/>
+                              onChange={e => updateLine(l.product_id, 'qty', cleanQty(e.target.value))}
+                              onKeyDown={e => onQtyEnter(e, l.product_id)}/>
                           </td>
                           <td style={{ ...td, textAlign:'center' }}>
                             <button title="Remove" onClick={() => removeLine(l.product_id)}
@@ -353,6 +388,17 @@ export default function StockAdjustmentModal({ open, onClose, onSaved }) {
                 <Search size={14}/>
                 <input autoFocus placeholder="Search product, code, brand, category…"
                   value={pQuery} onChange={e => setPQuery(e.target.value)}/>
+              </div>
+              <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:10, marginBottom:8, fontSize:12, color:'var(--text-muted)' }}>
+                <span>
+                  {pickerMatches.length > pickerRows.length
+                    ? `Showing ${pickerRows.length} of ${pickerMatches.length} products`
+                    : `${pickerMatches.length} product${pickerMatches.length === 1 ? '' : 's'}`}
+                </span>
+                <button type="button" className="btn btn-primary btn-sm" onClick={addAll} disabled={!pickerMatches.length}
+                  style={{ display:'flex', alignItems:'center', gap:6 }}>
+                  <Plus size={13}/> Add all ({pickerMatches.length})
+                </button>
               </div>
               <div style={{ maxHeight:'50vh', overflowY:'auto', border:'1px solid var(--border)', borderRadius:8 }}>
                 {pickerRows.length === 0 && (
