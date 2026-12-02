@@ -289,6 +289,8 @@ export default function PurchaseManagement({ purchases = [], addPurchase, update
   const [statusUpdating, setStatusUpdating] = useState({})   // { [id]: true } while saving
 
   const getStatus = (p) => purStatus(p)   // always read from server data
+  // The backend refuses to edit a purchase once its goods were received (Received / Completed / Cancelled).
+  const isEditLocked = (p) => ['Received', 'Completed', 'Cancelled'].includes(getStatus(p))
 
   const updateStatus = async (p, val) => {
     const id = p._id || p.id
@@ -832,13 +834,14 @@ export default function PurchaseManagement({ purchases = [], addPurchase, update
                       </button>
                       {/* Edit */}
                       <button
-                        title="Edit"
+                        title={isEditLocked(p) ? 'Locked: goods already received (or cancelled)' : 'Edit'}
+                        disabled={isEditLocked(p)}
                         onClick={() => openEdit(p)}
                         style={{
                           display: 'flex', alignItems: 'center', justifyContent: 'center',
                           width: 30, height: 30, borderRadius: 6,
                           background: '#fefce8', border: '1px solid #fde68a',
-                          color: '#d97706', cursor: 'pointer',
+                          color: '#d97706', cursor: isEditLocked(p) ? 'not-allowed' : 'pointer', opacity: isEditLocked(p) ? 0.4 : 1,
                         }}
                       >
                         <Pencil size={14} />
@@ -1433,7 +1436,7 @@ export default function PurchaseManagement({ purchases = [], addPurchase, update
 
               <div className="modal-footer">
                 <button className="btn btn-secondary" onClick={() => setViewItem(null)}>Close</button>
-                <button className="btn btn-primary" onClick={() => { openEdit(viewItem); setViewItem(null) }}>
+                <button className="btn btn-primary" disabled={isEditLocked(viewItem)} title={isEditLocked(viewItem) ? 'Locked: goods already received (or cancelled)' : undefined} onClick={() => { openEdit(viewItem); setViewItem(null) }}>
                   <Pencil size={14} /> Edit
                 </button>
               </div>

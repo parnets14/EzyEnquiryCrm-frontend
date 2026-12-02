@@ -35,6 +35,8 @@ export default function ShowroomEnquiries({ products: ownProducts = [], customer
     return [...ownProducts, ...sharedProducts].filter(p => { const id = String(p._id || p.id); if (seen.has(id)) return false; seen.add(id); return true })
   }, [ownProducts, sharedProducts])
   const [stoneSheets, setStoneSheets] = useState(() => stoneApi.list())
+  // Stone Calculator sheets live on the server: load them for the sheet picker.
+  useEffect(() => { stoneApi.load().then(() => setStoneSheets(stoneApi.list())).catch(() => {}) }, [])
   const [screen, setScreen] = useState('list')
   const [selected, setSelected] = useState(null)
   const [editingDraft, setEditingDraft] = useState(null)
@@ -160,7 +162,7 @@ export default function ShowroomEnquiries({ products: ownProducts = [], customer
     <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 18, flexWrap: 'wrap' }}>
       {screen === 'compose' && <button className="btn btn-outline" onClick={() => setScreen('list')}><ArrowLeft size={16}/> Back</button>}
       <div style={{ flex: 1 }}><div style={{ fontSize: 23, fontWeight: 800, color: '#1e2d4a' }}>{editingDraft ? `Edit Draft ${editingDraft.quotation_no || ''}` : 'Showroom Enquiries'}</div><div style={{ color: '#718096', marginTop: 4 }}>Customer visit → item review → approval → bill</div></div>
-      {screen === 'list' && <><button className="btn btn-outline" onClick={() => { setStoneSheets(stoneApi.list()); refresh() }}><RefreshCw size={15}/> Refresh</button><button className="btn btn-primary" onClick={startNew}><Plus size={16}/> New Enquiry</button></>}
+      {screen === 'list' && <><button className="btn btn-outline" onClick={() => { stoneApi.load(true).catch(() => {}).then(() => setStoneSheets(stoneApi.list())); refresh() }}><RefreshCw size={15}/> Refresh</button><button className="btn btn-primary" onClick={startNew}><Plus size={16}/> New Enquiry</button></>}
     </div>
     {error && <div role="alert" style={{ ...card, color: '#b42318', background: '#fff5f4', borderColor: '#fecdca' }}>{error}</div>}
     {screen === 'compose' ? <>
