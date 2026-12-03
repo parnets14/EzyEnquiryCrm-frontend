@@ -7,6 +7,18 @@ import {
 
 const PAGE_SIZE = 10
 
+// Indian States & Union Territories (for the State dropdown)
+const INDIAN_STATES = [
+  'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
+  'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand', 'Karnataka',
+  'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram',
+  'Nagaland', 'Odisha', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu',
+  'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal',
+  'Andaman and Nicobar Islands', 'Chandigarh',
+  'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Jammu and Kashmir',
+  'Ladakh', 'Lakshadweep', 'Puducherry',
+]
+
 const EMPTY = { name: '', city: '', state: '', address: '', manager: '', phone: '', email: '', type: '', status: 'Active' }
 
 // Per-stat card styling
@@ -106,7 +118,7 @@ export default function BranchManagement({ branches = [], addBranch, updateBranc
   ]
 
   const F = (k, label, placeholder, type = 'text', opts = {}) => {
-    const { icon = null, hint = null, prefix = null } = opts
+    const { icon = null, hint = null, prefix = null, options = null } = opts
     const hasErr = !!errors[k]
     return (
     <div style={{ marginBottom: 16 }}>
@@ -122,6 +134,22 @@ export default function BranchManagement({ branches = [], addBranch, updateBranc
       >
         {icon && <span style={{ display: 'flex', paddingLeft: 11, color: '#94A3B8', flexShrink: 0 }}>{icon}</span>}
         {prefix && <span style={{ paddingLeft: 10, fontSize: 13, fontWeight: 600, color: '#64748B', flexShrink: 0 }}>{prefix}</span>}
+        {options ? (
+          <select
+            value={form[k]}
+            onChange={e => { setForm(p => ({ ...p, [k]: e.target.value })); setErrors(p => ({ ...p, [k]: '' })) }}
+            style={{
+              width: '100%', boxSizing: 'border-box', padding: '10px 12px',
+              border: 'none', borderRadius: 9, fontSize: 13,
+              color: form[k] ? '#01152D' : '#94A3B8',
+              background: 'transparent', outline: 'none', cursor: 'pointer',
+              paddingLeft: (icon || prefix) ? 8 : 12,
+            }}
+          >
+            <option value="">{placeholder}</option>
+            {options.map(o => <option key={o} value={o} style={{ color: '#01152D' }}>{o}</option>)}
+          </select>
+        ) : (
         <input
           type={type}
           value={form[k]}
@@ -138,8 +166,9 @@ export default function BranchManagement({ branches = [], addBranch, updateBranc
             border: 'none', borderRadius: 9, fontSize: 13, color: '#01152D',
             background: 'transparent', outline: 'none',
             paddingLeft: (icon || prefix) ? 8 : 12,
-          }}nd s
+          }}
         />
+        )}
       </div>
       {hasErr
         ? <div style={{ fontSize: 11, color: '#EF4444', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}><XCircle size={11} />{errors[k]}</div>
@@ -563,7 +592,7 @@ export default function BranchManagement({ branches = [], addBranch, updateBranc
               <SectionLabel icon={<MapPin size={13} />} text="Location" />
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
                 {F('city',  'City *',  'e.g. Mysore', 'text', { icon: <MapPin size={15} /> })}
-                {F('state', 'State *', 'e.g. Karnataka')}
+                {F('state', 'State *', 'Select State', 'text', { options: INDIAN_STATES })}
               </div>
               {F('address', 'Full Address *', 'Street, Area, City \u2013 PIN')}
 
