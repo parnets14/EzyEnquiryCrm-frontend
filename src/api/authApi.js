@@ -49,6 +49,19 @@ export const authApi = {
   companyLoginVerifyOtp: (mobile, otp) =>
     api.post('/auth/company-login/verify-otp', { mobile, otp }).then(r => r.data),
 
+  // ── Plans shown on the registration screen (public) ───────
+  plans: () =>
+    api.get('/auth/plans').then(r => r.data),
+
+  // ── Self-registration: OTP + activation (public) ──────────
+  // Step 1: send the mobile OTP. Response data includes { demo_otp } (no SMS gateway yet).
+  registrationSendOtp: (companyId) =>
+    api.post('/auth/register-company/send-otp', { companyId }).then(r => r.data),
+
+  // Step 2: verify OTP and activate. `paymentDone` is the dummy-QR test confirmation.
+  registrationComplete: (companyId, otp, paymentDone = false) =>
+    api.post('/auth/register-company/complete', { companyId, otp, payment_done: paymentDone }).then(r => r.data),
+
   // ── Get logged-in user profile ────────────────────────────
   me: () =>
     api.get('/auth/me').then(r => r.data),

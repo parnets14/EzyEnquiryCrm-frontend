@@ -12,7 +12,8 @@ async function loadLivePermissions() {
   try {
     const res = await rolePermissionApi.me()
     const payload = res?.data || res
-    if (payload?.permissions) setLivePermissions(payload.permissions)
+    // `subscription` is the company's plan summary (null for Super Admin).
+    if (payload?.permissions) setLivePermissions(payload.permissions, payload.subscription || null)
   } catch {
     // No/failed permissions → keep code defaults as fallback.
     clearLivePermissions()

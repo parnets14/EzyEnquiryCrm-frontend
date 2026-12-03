@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { stoneApi } from '../api/stoneApi'
+import StoneImportBanner from '../components/StoneImportBanner'
 import {
   AREA_SYMBOL, unitLabel, rowArea, sumArea, fmtArea, allUnits, addCustomUnit, convertLength,
 } from '../config/stoneUnits'
@@ -214,27 +215,9 @@ const btnTeal    = { ...btnBase, background: NAVY, color: '#fff' }
 const btnGhost   = { ...btnBase, background: '#F1F5F9', color: '#64748B', border: '1.5px solid #E2E8F0' }
 const closeBtn   = { width: 34, height: 34, borderRadius: 8, border: '1px solid #E2E8F0', background: '#fff', color: '#64748B', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }
 
-// ── localStorage key for sold items ─────────────────────────────────────────
-const SOLD_KEY = 'stone_sold_items_v1'
-function loadSoldMap() { try { return JSON.parse(localStorage.getItem(SOLD_KEY)) || {} } catch { return {} } }
-function saveSoldMap(m) { try { localStorage.setItem(SOLD_KEY, JSON.stringify(m)) } catch {} }
-// soldMap shape: { [sheetId]: Set<rowIndex> }  (stored as arrays)
-function getSoldSet(sheetId) {
-  const m = loadSoldMap()
-  return new Set(Array.isArray(m[sheetId]) ? m[sheetId] : [])
-}
-function markRowSold(sheetId, rowIndex) {
-  const m = loadSoldMap()
-  const arr = Array.isArray(m[sheetId]) ? m[sheetId] : []
-  if (!arr.includes(rowIndex)) arr.push(rowIndex)
-  m[sheetId] = arr
-  saveSoldMap(m)
-}
-function unmarkRowSold(sheetId, rowIndex) {
-  const m = loadSoldMap()
-  m[sheetId] = (m[sheetId] || []).filter(i => i !== rowIndex)
-  saveSoldMap(m)
-}
+// Slabs already sold from a purchased block are kept on the server (so the web and the mobile app agree
+// and a slab can never be sold twice). stoneApi.load() brings them in with the sheets.
+function getSoldSet(sheetId) { return stoneApi.soldSet(sheetId) }
 
 // ════════════════════════════════════════════════════════════════════════════
 // ROOT COMPONENT
@@ -244,6 +227,7 @@ export default function StoneCalculation() {
   // view: 'home' | 'purchase-sheet' | 'sales-customer' | 'sales-sheet' | 'view'
   const [view,         setView]         = useState('home')
   const [sheets,       setSheets]       = useState(() => stoneApi.list())
+  const [loadError,    setLoadError]    = useState('')
   const [active,       setActive]       = useState(null)    // sheet being worked on
   const [salesCustomer, setSalesCustomer] = useState(null)  // { name, phone, address, city }
   const [search,       setSearch]       = useState('')
@@ -252,6 +236,10 @@ export default function StoneCalculation() {
   const [docFor, setDocFor] = useState(null)  // { kind, sheet }
 
   const refresh = () => setSheets(stoneApi.list())
+  // Sheets live on the server (shared with the mobile app): load them when the page opens.
+  const reload = () => stoneApi.load(true).then(() => { setLoadError(''); refresh() }).catch(e => setLoadError(e.message))
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { reload() }, [])
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -265,7 +253,7 @@ export default function StoneCalculation() {
   }, [sheets, search])
 
   // ── navigation helpers ────────────────────────────────────────────────────
-  const goHome = () => { setView('home'); setActive(null); setSalesCustomer(null); refresh() }
+  const goHome = () => { setView('home'); setActive(null); setSalesCustomer(null); refresh(); reload() }
 
   // Called from HomeView when user picks Purchase → material
   const openPurchaseSheet = (sheet) => { setActive(sheet); setView('purchase-sheet') }
@@ -280,9 +268,9 @@ export default function StoneCalculation() {
   const openView = (sheet) => { setActive(sheet); setView('view') }
   const openEdit = (sheet) => { setActive(sheet); setView('purchase-sheet') }
 
-  const handleDelete = (sheet) => {
+  const handleDelete = async (sheet) => {
     if (!window.confirm(`Delete sheet "${sheet.name || sheet.party}" (${sheetLabel(sheet)})?`)) return
-    stoneApi.remove(sheet.id)
+    try { await stoneApi.remove(sheet.id) } catch (e) { window.alert(e.message) }
     refresh()
   }
 
@@ -310,6 +298,10 @@ export default function StoneCalculation() {
         <span className="breadcrumb-active">Stone Calculation</span>
       </div>
 
+      {loadError && (
+        <div className="alert alert-danger" style={{ marginBottom: 12 }}>{loadError} <button className="btn btn-secondary btn-xs" onClick={reload}>Retry</button></div>
+      )}
+      {view === 'home' && <StoneImportBanner onImported={refresh} />}
       {view === 'home' && (
         <HomeView
           sheets={filtered} search={search} setSearch={setSearch}
@@ -1375,7 +1367,7 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
   const insuranceN = parseFloat(insuranceCharge) || 0
   const finalTotal = +(grandTotal + gstAmount + loadingN + unloadingN + transportN + insuranceN).toFixed(2)
 
-  const save = () => {
+  const save = async () => {
     setSaving(true)
     const payload = {
       product: sheet.product, custom_type: sheet.custom_type || '',
@@ -1394,10 +1386,13 @@ function PurchaseSheet({ sheet, onBack, onSaved }) {
       total,
     }
     saveSupplier({ name: party, phone: partyPhone, address: partyAddress, city: partyCity })
-    if (sheet.id) stoneApi.update(sheet.id, payload)
-    else          stoneApi.create(payload)
-    setSaving(false)
-    onSaved()
+    try {
+      if (sheet.id) await stoneApi.update(sheet.id, payload)
+      else          await stoneApi.create(payload)
+      onSaved()
+    } catch (e) {
+      window.alert(e.code === 'VERSION_CONFLICT' ? 'This sheet was changed on another device or browser. Go back, reopen it and apply your change again.' : e.message)
+    } finally { setSaving(false) }
   }
 
   const downloadExcel = () => {
@@ -1686,7 +1681,7 @@ function SalesSheet({ sheet, customer, onBack, onSaved }) {
   const insuranceN  = parseFloat(insuranceCharge) || 0
   const finalTotal  = +(grandTotal + gstN + loadingN + unloadingN + transportN + insuranceN).toFixed(2)
 
-  const save = () => {
+  const save = async () => {
     setSaving(true)
     const payload = {
       product: sheet.product, custom_type: sheet.custom_type || '',
@@ -1699,16 +1694,15 @@ function SalesSheet({ sheet, customer, onBack, onSaved }) {
       loadingCharge, unloadingCharge, transportCharge, insuranceCharge, finalTotal,
       inputUnit, outputUnit, rows, total: sheetTotal,
     }
-    if (sheet.id) stoneApi.update(sheet.id, payload)
-    else          stoneApi.create(payload)
-    // Slabs picked from purchased blocks are now sold — lock them in the block
-    const srcKey = (r) => `${r.srcSheetId}#${r.srcRow}`
-    const kept = new Set(rows.filter(r => r.srcSheetId != null && r.srcRow != null).map(srcKey))
-    rows.forEach(r => { if (r.srcSheetId != null && r.srcRow != null) markRowSold(r.srcSheetId, r.srcRow) })
-    // Slabs deleted from this sale become available in their block again
-    ;(sheet.rows || []).forEach(r => {
-      if (r.srcSheetId != null && r.srcRow != null && !kept.has(srcKey(r))) unmarkRowSold(r.srcSheetId, r.srcRow)
-    })
+    try {
+      // The server locks the purchased slabs this sale uses (a slab can be sold only once) and gives back removed ones.
+      if (sheet.id) await stoneApi.update(sheet.id, payload)
+      else          await stoneApi.create(payload)
+    } catch (e) {
+      setSaving(false)
+      window.alert(e.code === 'VERSION_CONFLICT' ? 'This sheet was changed on another device or browser. Go back, reopen it and apply your change again.' : e.message)
+      return
+    }
     setSaving(false)
     onSaved()
   }
@@ -1926,9 +1920,12 @@ function SalesBillView({ sheet, onBack, onDoc }) {
   // Staff assigned to handle this sale (saved on the sheet)
   const [assigned, setAssigned]   = useState(() => stoneApi.get(sheet.id)?.assignedStaff || sheet.assignedStaff || null)
   const [staffOpen, setStaffOpen] = useState(false)
-  const saveAssignment = (staff) => {
+  const saveAssignment = async (staff) => {
     const value = staff ? { id: staff._id || staff.id, name: staff.name, mobile: staff.mobile || '', role: staff.role_access || staff.designation || staff.role || '', assignedAt: new Date().toISOString() } : null
-    if (sheet.id) stoneApi.update(sheet.id, { assignedStaff: value })
+    if (sheet.id) {
+      try { await stoneApi.update(sheet.id, { assignedStaff: value }) }
+      catch (e) { window.alert(e.message); return }
+    }
     setAssigned(value)
     setStaffOpen(false)
   }

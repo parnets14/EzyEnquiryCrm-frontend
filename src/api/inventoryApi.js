@@ -56,6 +56,10 @@ export const inventoryApi = {
   adjust: (data) =>
     api.patch('/inventory/adjust', data).then(r => r.data),
 
+  // Testing tool: delete selected stock rows (server must allow it via ALLOW_STOCK_DELETE).
+  bulkDelete: (ids) =>
+    api.post('/inventory/bulk-delete', { ids }).then(r => r.data),
+
   // Single inventory record with recent movements.
   get: (id) =>
     api.get(`/inventory/${id}`).then(r => r.data),

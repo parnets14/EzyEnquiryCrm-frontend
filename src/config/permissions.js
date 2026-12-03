@@ -17,14 +17,14 @@ export const MODULES = {
   // Company
   COMPANY_REGISTRATION: 'company', BRANCH_MANAGEMENT: 'branch', USER_MANAGEMENT: 'users', ROLE_PERMISSIONS: 'users',
   // App management
-  STAFF_MGMT: 'staff_mgmt', WHOLESALER_MGMT: 'wholesaler_mgmt', RETAILER_MGMT: 'retailer_mgmt',
+  STAFF_MGMT: 'staff_mgmt',
   // Products
   PRODUCTS: 'products',
   // Purchases
   SUPPLIERS: 'suppliers', PURCHASES: 'purchases', PURCHASE_REPORTS: 'purchase_reports',
   // Inventory
   INVENTORY: 'inventory', STOCK_TRANSFER: 'stock_transfer', WAREHOUSES: 'warehouses',
-  DAMAGE_BREAKAGE: 'damage_breakage', INVENTORY_REPORTS: 'inventory_reports',
+  DAMAGE_BREAKAGE: 'damage_breakage',
   // Sales & Orders
   ENQUIRIES: 'enquiries', ORDERS: 'orders', DISPATCHES: 'dispatches',
   // Finance
@@ -49,9 +49,8 @@ export const MODULES = {
   CATEGORIES: 'products', BRANDS: 'products',
   PURCHASE_DASHBOARD: 'purchases', PURCHASE_REQUISITION: 'purchases', PURCHASE_ORDERS: 'purchases',
   GRN: 'purchases', QUALITY_INSPECTION: 'purchases', PURCHASE_INVOICE: 'purchases', PURCHASE_RETURN: 'purchases',
-  INVENTORY_DASHBOARD: 'inventory', UNIT_CONVERSION: 'inventory', RACK_BIN: 'inventory',
-  OPENING_STOCK: 'inventory', STOCK_LEDGER: 'inventory', STOCK_ADJUSTMENT: 'inventory',
-  BATCH_LOT: 'inventory', SHADE_CALIBER: 'inventory',
+  INVENTORY_DASHBOARD: 'inventory',
+  
   PRODUCT_SEARCH: 'products', ATTENDANCE: 'employees', SALARY: 'employees',
 }
 
@@ -72,24 +71,77 @@ const COMMON = [M.DASHBOARD, M.PROFILE, M.NOTIFICATIONS]
 export const ROLE_VIEW_MODULES = {
   'Super Admin': '*',
   'Company Owner': '*',
-  'Manager': [...COMMON, M.PRODUCTS, M.SUPPLIERS, M.PURCHASES, M.PURCHASE_REPORTS, M.INVENTORY, M.STOCK_TRANSFER, M.WAREHOUSES, M.DAMAGE_BREAKAGE, M.INVENTORY_REPORTS, M.ENQUIRIES, M.ORDERS, M.DISPATCHES, M.CUSTOMERS, M.LEADS, M.FOLLOWUPS, M.EMPLOYEE_MASTER, M.EMPLOYEE_MANAGEMENT, M.REPORT_CENTER, M.STAFF_MGMT, M.STONE_CALC],
-  'Accountant': [...COMMON, M.PRODUCTS, M.SUPPLIERS, M.PURCHASES, M.PURCHASE_REPORTS, M.INVENTORY, M.INVENTORY_REPORTS, M.CUSTOMERS, M.ENQUIRIES, M.QUOTATIONS, M.INVOICES, M.SALES, M.EXPENSES, M.PAYMENTS, M.ACCOUNTS, M.PROFIT_LOSS, M.REPORT_CENTER, M.DOCUMENTS, M.STONE_CALC],
+  'Manager': [...COMMON, M.PRODUCTS, M.SUPPLIERS, M.PURCHASES, M.PURCHASE_REPORTS, M.INVENTORY, M.STOCK_TRANSFER, M.WAREHOUSES, M.DAMAGE_BREAKAGE, M.ENQUIRIES, M.ORDERS, M.DISPATCHES, M.CUSTOMERS, M.LEADS, M.FOLLOWUPS, M.EMPLOYEE_MASTER, M.EMPLOYEE_MANAGEMENT, M.REPORT_CENTER, M.STAFF_MGMT, M.STONE_CALC],
+  'Accountant': [...COMMON, M.PRODUCTS, M.SUPPLIERS, M.PURCHASES, M.PURCHASE_REPORTS, M.INVENTORY, M.CUSTOMERS, M.ENQUIRIES, M.QUOTATIONS, M.INVOICES, M.SALES, M.EXPENSES, M.PAYMENTS, M.ACCOUNTS, M.PROFIT_LOSS, M.REPORT_CENTER, M.DOCUMENTS, M.STONE_CALC],
   'Sales Executive': [...COMMON, M.PRODUCTS, M.ENQUIRIES, M.ORDERS, M.CUSTOMERS, M.LEADS, M.FOLLOWUPS, M.QUOTATIONS, M.INVENTORY, M.STONE_CALC],
-  'Warehouse Staff': [...COMMON, M.WAREHOUSES, M.INVENTORY, M.STOCK_TRANSFER, M.DAMAGE_BREAKAGE, M.INVENTORY_REPORTS, M.ORDERS, M.DISPATCHES, M.STONE_CALC],
+  'Warehouse Staff': [...COMMON, M.WAREHOUSES, M.INVENTORY, M.STOCK_TRANSFER, M.DAMAGE_BREAKAGE, M.ORDERS, M.DISPATCHES, M.STONE_CALC],
   'Retailer': [...COMMON, M.ENQUIRIES, M.ORDERS, M.STONE_CALC],
   'Wholesaler': [...COMMON, M.PRODUCTS, M.INVENTORY, M.ENQUIRIES, M.ORDERS, M.STONE_CALC],
 }
 
 let _override = null
+// Subscription summary from GET /role-permissions/me (null for Super Admin / not loaded).
+// This is the single frontend source of truth for what the company's plan includes;
+// the backend enforces the same rules independently.
+let _subscription = null
+let _subscriptionLoaded = false
 const _listeners = new Set()
 
-export function setLivePermissions(map) {
+const notify = () => _listeners.forEach(listener => { try { listener() } catch { /* no-op */ } })
+
+export function setLivePermissions(map, subscription = null) {
   _override = map && typeof map === 'object' ? structuredClone(map) : null
-  _listeners.forEach(listener => { try { listener() } catch { /* no-op */ } })
+  _subscription = subscription && typeof subscription === 'object' ? { ...subscription } : null
+  _subscriptionLoaded = Boolean(_override)
+  notify()
 }
 
 export function clearLivePermissions() {
-  setLivePermissions(null)
+  _override = null
+  _subscription = null
+  _subscriptionLoaded = false
+  notify()
+}
+
+// ── Subscription helpers (plan-based access) ───────────────────────────
+export const UPGRADE_MESSAGE =
+  'This feature is not available in your current subscription plan. Please upgrade your subscription to access this feature.'
+export const EXPIRED_MESSAGE =
+  'Your subscription has expired. Please renew or upgrade your plan to continue using this feature.'
+
+export function getSubscription() { return _subscription }
+
+/** True once permissions + subscription have been loaded (Super Admin is never plan-limited). */
+export function isSubscriptionReady(role) {
+  return role === 'Super Admin' || _subscriptionLoaded
+}
+
+export function isSubscriptionExpired() {
+  return Boolean(_subscription && (_subscription.is_expired || _subscription.status === 'Expired'))
+}
+
+/** Does the company's plan include this module? Super Admin: always. */
+export function planAllowsModule(role, moduleKey) {
+  if (role === 'Super Admin' || !moduleKey) return true
+  if (!_subscription) return false
+  return Array.isArray(_subscription.enabled_modules) && _subscription.enabled_modules.includes(moduleKey)
+}
+
+/** Does the plan include this sub-module feature flag (e.g. 'export', 'inventory_advanced')? */
+export function hasFeature(role, feature) {
+  if (role === 'Super Admin' || !feature) return true
+  if (!_subscription) return false
+  return Array.isArray(_subscription.features) && _subscription.features.includes(feature)
+}
+
+/** Plan check for a nav item / route: module and (optional) feature. */
+export function planAllows(role, moduleKey, feature) {
+  return planAllowsModule(role, moduleKey) && hasFeature(role, feature)
+}
+
+/** Usage limit for the plan; 0 = unlimited. */
+export function planLimit(kind) {
+  return Number(_subscription?.limits?.[kind] || 0)
 }
 
 export function onPermissionsChange(listener) {
@@ -110,8 +162,10 @@ export function canPerform(role, moduleKey, actionKey = 'view') {
     return false
   }
 
-  // Before live permissions load, expose only SOP-default page visibility.
+  // Before live permissions load, expose only SOP-default page visibility,
+  // and only for modules the plan includes (nothing until the plan has loaded).
   if (actionKey !== 'view') return false
+  if (!planAllowsModule(role, moduleKey)) return false
   const allowed = ROLE_VIEW_MODULES[role]
   return allowed === '*' || Array.isArray(allowed) && allowed.includes(moduleKey)
 }
@@ -146,8 +200,6 @@ export const PERMISSION_CATALOG = [
   { key: 'users', label: 'User & Role Management', category: 'Company Management', actions: [a('view', 'View'), a('create', 'Add User'), a('edit', 'Edit User'), a('delete', 'Delete User'), a('reset_password', 'Reset Password'), a('assign_role', 'Assign Role'), a('manage_permissions', 'Manage Permissions')] },
   // App Management
   { key: 'staff_mgmt',      label: 'Staff Management',      category: 'App Management', actions: [a('view', 'View'), a('create', 'Add Staff'),     a('edit', 'Edit'), a('delete', 'Delete'), a('reset_password', 'Reset Password')] },
-  { key: 'wholesaler_mgmt', label: 'Wholesaler Management', category: 'App Management', actions: [a('view', 'View'), a('create', 'Add Wholesaler'), a('edit', 'Edit'), a('delete', 'Delete'), a('approve', 'Approve'), a('reject', 'Reject')] },
-  { key: 'retailer_mgmt',   label: 'Retailer Management',   category: 'App Management', actions: [a('view', 'View'), a('create', 'Add Retailer'),  a('edit', 'Edit'), a('delete', 'Delete'), a('approve', 'Approve'), a('reject', 'Reject')] },
   // Products
   { key: 'products', label: 'Product Management', category: 'Product Management', actions: [a('view', 'View'), a('create', 'Add'), a('edit', 'Edit'), a('delete', 'Delete'), a('view_deleted', 'View Recycle Bin'), a('restore', 'Restore'), a('export', 'Download / Export')] },
   // Purchases
@@ -159,7 +211,6 @@ export const PERMISSION_CATALOG = [
   { key: 'stock_transfer', label: 'Stock Transfer', category: 'Inventory', actions: [a('view', 'View'), a('transfer', 'Create Transfer'), a('approve', 'Approve'), a('complete', 'Complete'), a('cancel', 'Cancel'), a('delete', 'Delete')] },
   { key: 'warehouses', label: 'Warehouse Management', category: 'Inventory', actions: [a('view', 'View'), a('create', 'Add'), a('edit', 'Edit'), a('delete', 'Delete'), a('view_stock', 'View Stock')] },
   { key: 'damage_breakage', label: 'Damaged Stock', category: 'Inventory', actions: [a('view', 'View'), a('create', 'Record Damage'), a('approve', 'Approve'), a('export', 'Export')] },
-  { key: 'inventory_reports', label: 'Inventory Reports', category: 'Inventory', actions: [a('view', 'View Reports'), a('export', 'Export')] },
   // Sales & Orders
   { key: 'enquiries', label: 'Enquiry Management', category: 'Sales & Orders', actions: [a('view', 'View'), a('create', 'Create'), a('edit', 'Edit'), a('delete', 'Delete'), a('reply', 'Reply'), a('offer', 'Send Offer'), a('close', 'Close / Cancel'), a('convert', 'Convert to Order')] },
   { key: 'orders', label: 'Order Management', category: 'Sales & Orders', actions: [a('view', 'View'), a('create', 'Create'), a('edit', 'Edit'), a('delete', 'Delete'), a('approve', 'Approve'), a('pick', 'Pick'), a('sort', 'Sort'), a('pack', 'Pack'), a('invoice', 'Generate Invoice'), a('dispatch', 'Dispatch'), a('deliver', 'Deliver'), a('cancel', 'Cancel')] },

@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Plus, Search, ArrowLeftRight, CheckCircle, Clock, XCircle, Eye, Pencil, Trash2, ChevronLeft, ChevronRight } from 'lucide-react'
+import { inventoryApi } from '../api/inventoryApi'
 
 const PAGE_SIZE = 10
 
@@ -45,6 +46,41 @@ export default function StockTransfer({
 
   const whId = (w) => w._id || w.id
   const prodId = (p) => p._id || p.id
+
+  // A transfer moves stock that already sits in the FROM warehouse, so the product
+  // list is built from that warehouse's stock (not from the whole catalogue).
+  const [stockItems, setStockItems]     = useState([])
+  const [stockLoading, setStockLoading] = useState(false)
+  useEffect(() => {
+    setForm(f => (f.product_id ? { ...f, product_id: '' } : f))
+    if (!form.from) { setStockItems([]); return }
+    let cancelled = false
+    setStockLoading(true)
+    inventoryApi.list({ warehouse_id: form.from, limit: 500 })
+      .then(res => {
+        if (cancelled) return
+        const d = res?.data || res
+        const rows = Array.isArray(d) ? d : (Array.isArray(d?.inventory) ? d.inventory : [])
+        const byProduct = new Map()
+        rows.forEach(r => {
+          const pid = String(r.product_id?._id || r.product_id || '')
+          const qty = Number(r.current_stock ?? r.physical_stock ?? 0)
+          if (!pid || qty <= 0) return
+          byProduct.set(pid, {
+            id: pid,
+            name: r.product_name || r.product_id?.name || 'Unnamed product',
+            code: r.product_code || r.product_id?.code || '',
+            unit: r.unit || r.product_id?.unit || '',
+            qty: (byProduct.get(pid)?.qty || 0) + qty,
+          })
+        })
+        setStockItems([...byProduct.values()].sort((a, b) => a.name.localeCompare(b.name)))
+      })
+      .catch(() => { if (!cancelled) setStockItems([]) })
+      .finally(() => { if (!cancelled) setStockLoading(false) })
+    return () => { cancelled = true }
+  }, [form.from])
+  const selectedStock = stockItems.find(s => s.id === form.product_id)
 
   const filtered = rows.filter(t => {
     const q = search.toLowerCase()
@@ -243,15 +279,24 @@ export default function StockTransfer({
               </div>
               <div className="form-group">
                 <label className="form-label">Product *</label>
-                <select className="form-control" value={form.product_id} onChange={e => setForm(f => ({ ...f, product_id: e.target.value }))}>
-                  <option value="">Select product</option>
-                  {products.map(p => <option key={prodId(p)} value={prodId(p)}>{p.name}{p.code ? ` (${p.code})` : ''}</option>)}
+                <select className="form-control" value={form.product_id} disabled={!form.from || stockLoading} onChange={e => setForm(f => ({ ...f, product_id: e.target.value }))}>
+                  <option value="">
+                    {!form.from ? 'Select From Warehouse first' : stockLoading ? 'Loading products…' : stockItems.length ? 'Select product' : 'No stock in this warehouse'}
+                  </option>
+                  {stockItems.map(s => (
+                    <option key={s.id} value={s.id}>{s.name}{s.code ? ` (${s.code})` : ''} — {s.qty} {s.unit} available</option>
+                  ))}
                 </select>
+                {form.from && !stockLoading && stockItems.length === 0 && (
+                  <div className="form-hint" style={{ color: '#B45309', marginTop: 6 }}>
+                    This warehouse has no stock to transfer. Add stock to it first from Inventory → Create Stock Adjustment, or pick another From Warehouse.
+                  </div>
+                )}
               </div>
               <div className="form-row">
                 <div className="form-group">
                   <label className="form-label">Quantity *</label>
-                  <input className="form-control" type="number" min={1} placeholder="0" value={form.qty} onChange={e => setForm(f => ({ ...f, qty: e.target.value }))} />
+                  <input className="form-control" type="number" min={1} max={selectedStock?.qty || undefined} placeholder={selectedStock ? `Max ${selectedStock.qty}` : '0'} value={form.qty} onChange={e => setForm(f => ({ ...f, qty: e.target.value }))} />
                 </div>
                 <div className="form-group">
                   <label className="form-label">Reason</label>

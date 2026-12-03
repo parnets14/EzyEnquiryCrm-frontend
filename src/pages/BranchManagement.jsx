@@ -19,6 +19,13 @@ const INDIAN_STATES = [
   'Ladakh', 'Lakshadweep', 'Puducherry',
 ]
 
+const BRANCH_TYPES = ['Showroom', 'Warehouse']
+const TYPE_COLORS = {
+  'Showroom':    { bg: '#FFF3EC', fg: '#C2410C', bd: '#FED7AA' },
+  'Warehouse':   { bg: '#ECFDF5', fg: '#047857', bd: '#A7F3D0' },
+  'Head Office': { bg: '#EFF6FF', fg: '#2563EB', bd: '#BFDBFE' },
+  _:             { bg: '#F4F6F9', fg: '#64748B', bd: '#E2E8F0' },
+}
 const EMPTY = { name: '', city: '', state: '', address: '', manager: '', phone: '', email: '', type: '', status: 'Active' }
 
 // Per-stat card styling
@@ -47,7 +54,7 @@ export default function BranchManagement({ branches = [], addBranch, updateBranc
     const matchSearch =
       b.name.toLowerCase().includes(search.toLowerCase()) ||
       b.city.toLowerCase().includes(search.toLowerCase()) ||
-      b.manager.toLowerCase().includes(search.toLowerCase()) ||
+      (b.manager || '').toLowerCase().includes(search.toLowerCase()) ||
       (b.code || '').toLowerCase().includes(search.toLowerCase())
     return matchStatus && matchSearch
   })
@@ -69,10 +76,9 @@ export default function BranchManagement({ branches = [], addBranch, updateBranc
     if (!form.city.trim())    e.city    = 'City is required'
     if (!form.state.trim())   e.state   = 'State is required'
     if (!form.address.trim()) e.address = 'Address is required'
-    if (!form.manager.trim()) e.manager = 'Manager name is required'
-    if (!form.phone.trim())        e.phone = 'Phone is required'
-    else if (!/^\d{10}$/.test(form.phone)) e.phone = 'Enter a valid 10-digit mobile number'
-    if (!form.email.trim())   e.email   = 'Email is required'
+    // New branches must say whether they are a Showroom or a Warehouse; older
+    // branches keep their saved type until it is changed.
+    if (!form.type) e.type = 'Select Showroom or Warehouse'
     setErrors(e)
     return Object.keys(e).length === 0
   }
@@ -351,9 +357,9 @@ export default function BranchManagement({ branches = [], addBranch, updateBranc
                     <td>
                       <span style={{
                         fontSize: 11, fontWeight: 600, padding: '3px 9px', borderRadius: 20,
-                        background: b.type === 'Head Office' ? '#EFF6FF' : '#F4F6F9',
-                        color:      b.type === 'Head Office' ? '#2563EB'  : '#64748B',
-                        border:     `1px solid ${b.type === 'Head Office' ? '#BFDBFE' : '#E2E8F0'}`,
+                        background: (TYPE_COLORS[b.type] || TYPE_COLORS._).bg,
+                        color:      (TYPE_COLORS[b.type] || TYPE_COLORS._).fg,
+                        border:     `1px solid ${(TYPE_COLORS[b.type] || TYPE_COLORS._).bd}`,
                         whiteSpace: 'nowrap',
                       }}>{b.type || '—'}</span>
                     </td>
@@ -574,7 +580,27 @@ export default function BranchManagement({ branches = [], addBranch, updateBranc
               <SectionLabel icon={<Building2 size={13} />} text="Branch Information" />
               {F('name', 'Branch Name *', 'e.g. Mysore Branch', 'text', { icon: <GitBranch size={15} /> })}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                {F('type', 'Branch Type', 'Head Office, Showroom…', 'text', { hint: 'Optional' })}
+                <div style={{ marginBottom: 16 }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>Branch Type *</label>
+                  <div style={{ display: 'flex', gap: 8 }} role="radiogroup" aria-label="Branch Type">
+                    {BRANCH_TYPES.map(t => {
+                      const on = form.type === t
+                      return (
+                        <button key={t} type="button" role="radio" aria-checked={on}
+                          onClick={() => { setForm(p => ({ ...p, type: t })); setErrors(p => ({ ...p, type: '' })) }}
+                          style={{ flex: 1, padding: '10px 12px', borderRadius: 9, cursor: 'pointer', fontSize: 13, fontWeight: 700,
+                            border: `1.5px solid ${on ? '#FD5C02' : errors.type ? '#EF4444' : '#E2E8F0'}`,
+                            background: on ? '#FFF3EC' : '#FAFBFC', color: on ? '#FD5C02' : '#64748B' }}>
+                          {t}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {form.type && !BRANCH_TYPES.includes(form.type) && (
+                    <div style={{ fontSize: 11, color: '#94A3B8', marginTop: 4 }}>Currently “{form.type}”. Pick Showroom or Warehouse to change it.</div>
+                  )}
+                  {errors.type && <div style={{ fontSize: 11, color: '#EF4444', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}><XCircle size={11} />{errors.type}</div>}
+                </div>
                 <div style={{ marginBottom: 16 }}>
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: '#374151', marginBottom: 6 }}>Status</label>
                   <select
@@ -595,14 +621,6 @@ export default function BranchManagement({ branches = [], addBranch, updateBranc
                 {F('state', 'State *', 'Select State', 'text', { options: INDIAN_STATES })}
               </div>
               {F('address', 'Full Address *', 'Street, Area, City \u2013 PIN')}
-
-              {/* Section: Contact */}
-              <SectionLabel icon={<User size={13} />} text="Contact" />
-              {F('manager', 'Branch Manager *', 'Manager name', 'text', { icon: <User size={15} /> })}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-                {F('phone', 'Mobile Number *', '9876543210', 'tel', { prefix: '+91', hint: '10-digit number' })}
-                {F('email', 'Email *', 'branch@company.com', 'email', { icon: <Mail size={15} /> })}
-              </div>
             </div>
             <div style={{ padding: '14px 26px 22px', borderTop: '1px solid #E8EDF3', display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
               <button onClick={closeModal} disabled={saving} style={{ padding: '10px 20px', borderRadius: 9, border: '1.5px solid #E2E8F0', background: '#F8FAFC', color: '#64748B', fontSize: 13, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.6 : 1 }}>Cancel</button>

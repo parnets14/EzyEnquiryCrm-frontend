@@ -5,6 +5,7 @@ import {
   ChevronLeft, ChevronRight, Printer, Edit2, Calendar,
   IndianRupee, CreditCard, Clock, AlertCircle
 } from 'lucide-react'
+import TaxInvoiceModal from '../components/TaxInvoice'
 import api from '../api/index'
 import { useAuth } from '../context/AuthContext'
 import { customerApi } from '../api/crmApi'
@@ -1142,7 +1143,7 @@ function PaymentModal({ invoice, onSave, onClose, saving }) {
 }
 
 // ── View Invoice Detail Modal ─────────────────────────────────
-function ViewModal({ invoice, onClose, onEdit, onPayment, onStatusChange }) {
+function ViewModal({ invoice, onClose, onEdit, onPayment, onStatusChange, onTaxInvoice }) {
   if (!invoice) return null
   const sm = STATUS_META[invoice.status]         || STATUS_META.draft
   const pm = PAYMENT_STATUS_META[invoice.payment_status] || PAYMENT_STATUS_META.Unpaid
@@ -1176,6 +1177,11 @@ function ViewModal({ invoice, onClose, onEdit, onPayment, onStatusChange }) {
                 <IndianRupee size={13} /> Pay
               </button>
             )}
+            <button onClick={() => onTaxInvoice?.(invoice)} className="btn btn-sm btn-outline"
+              style={{ color: '#fff', borderColor: 'rgba(255,255,255,.6)', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              title="Open the printable Tax Invoice">
+              <Printer size={13} /> Tax Invoice
+            </button>
             <button onClick={() => onEdit(invoice)} className="btn btn-sm btn-outline"
               style={{ color: '#FD5C02', borderColor: '#FD5C02' }}>
               <Edit2 size={13} />
@@ -1351,6 +1357,7 @@ function ViewModal({ invoice, onClose, onEdit, onPayment, onStatusChange }) {
 // ── Main Component ─────────────────────────────────────────────
 export default function InvoiceManagement({ products: propProducts = [], customers = [] }) {
   const [invoices,    setInvoices]    = useState([])
+  const [taxInvoiceId, setTaxInvoiceId] = useState(null)   // opens the printable Tax Invoice
   const [products,    setProducts]    = useState(propProducts)
   const [summary,     setSummary]     = useState(null)
   const [loading,     setLoading]     = useState(false)
@@ -1713,6 +1720,11 @@ export default function InvoiceManagement({ products: propProducts = [], custome
                             borderRadius: 6, cursor: 'pointer', padding: '4px 7px',
                             color: '#2563EB', display: 'flex', alignItems: 'center' }}
                           title="View"><Eye size={13} /></button>
+                        <button onClick={() => setTaxInvoiceId(inv._id)}
+                          style={{ background: 'none', border: '1px solid var(--border)',
+                            borderRadius: 6, cursor: 'pointer', padding: '4px 7px',
+                            color: '#0F766E', display: 'flex', alignItems: 'center' }}
+                          title="Tax Invoice (print / PDF)"><Printer size={13} /></button>
                         <button onClick={() => { setEditData(inv); setShowForm(true) }}
                           style={{ background: 'none', border: '1px solid var(--border)',
                             borderRadius: 6, cursor: 'pointer', padding: '4px 7px',
@@ -1768,8 +1780,10 @@ export default function InvoiceManagement({ products: propProducts = [], custome
         <ViewModal invoice={viewInvoice} onClose={() => setViewInvoice(null)}
           onEdit={(inv) => { setEditData(inv); setShowForm(true); setViewInvoice(null) }}
           onPayment={(inv) => { setPayInvoice(inv); setViewInvoice(null) }}
+          onTaxInvoice={(inv) => setTaxInvoiceId(inv._id)}
           onStatusChange={handleStatusChange} />
       )}
+      {taxInvoiceId && <TaxInvoiceModal invoiceId={taxInvoiceId} onClose={() => setTaxInvoiceId(null)} />}
       {payInvoice && (
         <PaymentModal invoice={payInvoice} saving={saving}
           onSave={handlePayment} onClose={() => setPayInvoice(null)} />

@@ -12,13 +12,15 @@ import {
   Bell, FolderOpen, Settings, UserCircle, LogOut,
   ChevronDown, Menu, X, Layers, ScrollText, Calculator,
   ClipboardList, CheckCheck, FileText, Boxes, Send, Factory,
-  Scale, Droplets, AlertTriangle, Sliders, CheckSquare, Archive,
-  Map,
+  Scale, AlertTriangle, Sliders, CheckSquare,
+  Map, Clock, Share2, Inbox, Search, FlaskConical,
 } from 'lucide-react'
 import { useState, useEffect, useMemo } from 'react'
 import logoImg from '/logo.png'
 import { useAuth } from '../context/AuthContext'
-import { MODULES, canAccess, onPermissionsChange } from '../config/permissions'
+import { MODULES, canAccess, onPermissionsChange, planAllows, planAllowsModule, isSubscriptionReady } from '../config/permissions'
+import SubscriptionNotice from './SubscriptionNotice'
+import ExpiryBanner from './ExpiryBanner'
 
 const BRAND = { orange: '#F26522', blue: '#1E2D4A', navy: '#1E2D4A' }
 
@@ -29,7 +31,7 @@ const NAV_CONFIG = [
   {
     type: 'section', key: 'company', label: 'Company', icon: Building2,
     items: [
-      { to: '/company-management/company-registration', icon: Building2, label: 'Company Details',  moduleKey: MODULES.COMPANY_REGISTRATION },
+      { to: '/company-management/company-registration', icon: Building2, label: 'Company Details',  moduleKey: MODULES.COMPANY_REGISTRATION, superAdminOnly: true },
       { to: '/company-management/branch-management',    icon: GitBranch, label: 'Branches',     moduleKey: MODULES.BRANCH_MANAGEMENT },
       { to: '/company-management/user-management',      icon: Users,     label: 'Users & Access', moduleKey: MODULES.USER_MANAGEMENT },
     ],
@@ -40,43 +42,6 @@ const NAV_CONFIG = [
     type: 'section', key: 'staff', label: 'Staff', icon: UserPlus,
     items: [
       { to: '/staff/staff-management', icon: UserPlus, label: 'Staff Members', moduleKey: MODULES.STAFF_MGMT },
-    ],
-  },
-
-  // ── Wholesaler App connections ────────────────────────────
-  {
-    type: 'section', key: 'wholesaler-mgmt', label: 'Wholesalers', icon: Warehouse,
-    items: [
-      { to: '/wholesaler-management/products',         icon: Package,         label: 'Products',         moduleKey: MODULES.WHOLESALER_MGMT },
-      { to: '/wholesaler-management/purchase-orders',  icon: PackagePlus,     label: 'Purchase Orders',  moduleKey: MODULES.WHOLESALER_MGMT },
-      { to: '/wholesaler-management/product-requests', icon: FileText,        label: 'Product Requests', moduleKey: MODULES.WHOLESALER_MGMT },
-      { to: '/wholesaler-management/orders',           icon: ShoppingCart,    label: 'Orders',           moduleKey: MODULES.WHOLESALER_MGMT },
-      { to: '/wholesaler-management/enquiries',        icon: MessageSquare,   label: 'Enquiries',        moduleKey: MODULES.WHOLESALER_MGMT },
-      { to: '/wholesaler-management/users',            icon: Users,           label: 'Users',            moduleKey: MODULES.WHOLESALER_MGMT },
-      { to: '/wholesaler-management/subscriptions',    icon: CreditCard,      label: 'Subscriptions',    moduleKey: MODULES.WHOLESALER_MGMT },
-    ],
-  },
-
-  // ── Retailer App connections ──────────────────────────────
-  {
-    type: 'section', key: 'retailer-mgmt', label: 'Retailers', icon: Store,
-    items: [
-      { to: '/retailer-management/companies',    icon: Building2,     label: 'Companies',     moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/orders',       icon: ShoppingCart,  label: 'Orders',        moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/enquiries',    icon: MessageSquare, label: 'Enquiries',     moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/sales',        icon: TrendingUp,    label: 'Sales',         moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/purchases',    icon: PackagePlus,   label: 'Purchases',     moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/expenses',     icon: Receipt,       label: 'Expenses',      moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/payments',     icon: CreditCard,    label: 'Payments',      moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/invoices',     icon: Receipt,       label: 'Invoices',      moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/quotations',   icon: FileEdit,      label: 'Quotations',    moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/customers',    icon: UserCheck,     label: 'Customers',     moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/leads',        icon: Target,        label: 'Leads',         moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/followups',    icon: CalendarClock, label: 'Follow-ups',    moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/inventory',    icon: BarChart3,     label: 'Inventory',     moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/dispatches',   icon: Truck,         label: 'Dispatch',      moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/users',        icon: Users,         label: 'Users',         moduleKey: MODULES.RETAILER_MGMT },
-      { to: '/retailer-management/subscriptions',icon: CreditCard,    label: 'Subscriptions', moduleKey: MODULES.RETAILER_MGMT },
     ],
   },
 
@@ -97,6 +62,7 @@ const NAV_CONFIG = [
     items: [
       { to: '/purchase-inventory/supplier-management',   icon: Building2,    label: 'Suppliers',       moduleKey: MODULES.SUPPLIERS },
       { to: '/purchase-inventory/purchase-management',   icon: PackagePlus,  label: 'Purchase Entry',  moduleKey: MODULES.PURCHASES },
+      { to: '/purchase-inventory/marketplace-purchase-orders', icon: ShoppingBag, label: 'Marketplace POs', moduleKey: MODULES.PURCHASE_ORDERS },
       { to: '/purchase-inventory/purchase-reports',      icon: FileBarChart, label: 'Purchase Reports',moduleKey: MODULES.PURCHASE_REPORTS },
     ],
   },
@@ -105,17 +71,19 @@ const NAV_CONFIG = [
   {
     type: 'section', key: 'inventory', label: 'Inventory', icon: Boxes,
     items: [
-      { to: '/purchase-inventory/inventory-management',  icon: BarChart3,      label: 'Stock (In / Out)',   moduleKey: MODULES.INVENTORY },
-      { to: '/purchase-inventory/stock-transfer',        icon: ArrowLeftRight, label: 'Stock Transfer',     moduleKey: MODULES.STOCK_TRANSFER },
-      { to: '/purchase-inventory/warehouse-management',  icon: Warehouse,      label: 'Warehouses',         moduleKey: MODULES.WAREHOUSES },
-      { to: '/purchase-inventory/damage-breakage',       icon: AlertTriangle,  label: 'Damaged Stock',      moduleKey: MODULES.DAMAGE_BREAKAGE },
-      { to: '/purchase-inventory/inventory-reports',     icon: PieChart,       label: 'Inventory Reports',  moduleKey: MODULES.INVENTORY_REPORTS },
+      { to: '/purchase-inventory/inventory-dashboard',   icon: LayoutDashboard, label: 'Inventory Dashboard',  moduleKey: MODULES.INVENTORY_DASHBOARD },
+      { to: '/purchase-inventory/inventory-management',  icon: BarChart3,       label: 'Stock (In / Out)',     moduleKey: MODULES.INVENTORY },
+      { to: '/purchase-inventory/grn',                   icon: PackageCheck,    label: 'Goods Receipt (GRN)',  moduleKey: MODULES.GRN },
+      { to: '/purchase-inventory/stock-transfer',        icon: ArrowLeftRight,  label: 'Stock Transfer',       moduleKey: MODULES.STOCK_TRANSFER },
+      { to: '/purchase-inventory/damage-breakage',       icon: AlertTriangle,   label: 'Damaged Stock',        moduleKey: MODULES.DAMAGE_BREAKAGE },
+      { to: '/purchase-inventory/sample-management',     icon: FlaskConical,    label: 'Sample Management',    moduleKey: MODULES.INVENTORY },
+      { to: '/purchase-inventory/warehouse-management',  icon: Warehouse,       label: 'Warehouses',           moduleKey: MODULES.WAREHOUSES },
     ],
   },
 
   // ── Marketplace ───────────────────────────────────────────
   {
-    type: 'section', key: 'b2b', label: 'Sales & Orders', icon: ShoppingCart,
+    type: 'section', key: 'sales-orders', label: 'Sales & Orders', icon: ShoppingCart,
     items: [
       { to: '/marketplace/enquiry-management',  icon: MessageSquare, label: 'Enquiry Management', moduleKey: MODULES.ENQUIRIES,  badgeKey: 'enquiries' },
       { to: '/marketplace/order-management',    icon: ShoppingCart,  label: 'Order Management',     moduleKey: MODULES.ORDERS,    badgeKey: 'orders' },
@@ -177,9 +145,9 @@ const NAV_CONFIG = [
     type: 'section', key: 'myspace', label: 'My Space', icon: UserCircle,
     items: [
       { to: '/me/profile',    icon: UserCircle,    label: 'My Profile' },
-      { to: '/me/leave',      icon: CalendarClock, label: 'My Leave' },
-      { to: '/me/attendance', icon: CheckSquare,   label: 'My Attendance' },
-      { to: '/me/payslips',   icon: Receipt,       label: 'My Payslips' },
+      { to: '/me/leave',      icon: CalendarClock, label: 'My Leave', planModule: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/me/attendance', icon: CheckSquare,   label: 'My Attendance', planModule: MODULES.EMPLOYEE_MANAGEMENT },
+      { to: '/me/payslips',   icon: Receipt,       label: 'My Payslips', planModule: MODULES.EMPLOYEE_MANAGEMENT },
     ],
   },
 
@@ -187,7 +155,7 @@ const NAV_CONFIG = [
   {
     type: 'section', key: 'reports', label: 'Reports', icon: FileBarChart,
     items: [
-      { to: '/reports/dashboard-analytics', icon: PieChart,     label: 'Analytics', moduleKey: MODULES.DASHBOARD_ANALYTICS },
+      { to: '/reports/dashboard-analytics', icon: PieChart,     label: 'Analytics', moduleKey: MODULES.DASHBOARD_ANALYTICS, feature: 'reports_advanced' },
       { to: '/reports/report-center',       icon: FileBarChart, label: 'All Reports',       moduleKey: MODULES.REPORT_CENTER },
     ],
   },
@@ -220,16 +188,52 @@ const NAV_CONFIG = [
  * Sections whose children are all hidden are dropped entirely.
  */
 function navForRole(role) {
+  // Nothing is shown until the company's plan has loaded, so a company never
+  // sees modules outside its subscription (not even for a moment).
+  if (!isSubscriptionReady(role)) return []
+  // Visible = role may open the module AND the subscription plan includes the module
+  // (and the sub-feature, e.g. advanced inventory). `planModule` is plan-only (self-service pages).
+  // superAdminOnly: platform pages a company login never sees (e.g. Company Details).
+  const visible = (i) =>
+    (!i.superAdminOnly || role === 'Super Admin') &&
+    (!i.moduleKey || canAccess(role, i.moduleKey)) &&
+    planAllows(role, i.moduleKey, i.feature) &&
+    (!i.planModule || planAllowsModule(role, i.planModule))
   const out = []
   for (const node of NAV_CONFIG) {
     if (node.type === 'item') {
-      if (canAccess(role, node.moduleKey)) out.push(node)
+      if (visible(node)) out.push(node)
     } else if (node.type === 'section') {
-      const items = node.items.filter(i => canAccess(role, i.moduleKey))
+      const items = node.items.filter(visible)
       if (items.length) out.push({ ...node, items })
     }
   }
   return out
+}
+
+/**
+ * Sidebar module search. Works on the already-filtered nav, so it can only find
+ * modules this user's role and plan allow. Matches the module name or its
+ * section name ("inv" finds every Inventory page). Every typed word must match.
+ * Returns a flat list: [{ to, label, icon, section, badgeKey }].
+ */
+function searchNav(navItems, query) {
+  const words = String(query || '').toLowerCase().trim().split(/\s+/).filter(Boolean)
+  if (!words.length) return []
+  const out = []
+  const seen = new Set()
+  const add = (item, section) => {
+    if (seen.has(item.to)) return
+    const hay = `${item.label} ${section || ''}`.toLowerCase()
+    if (words.every(w => hay.includes(w))) { seen.add(item.to); out.push({ ...item, section: section || '' }) }
+  }
+  for (const node of navItems) {
+    if (node.type === 'item') add(node, '')
+    else if (node.type === 'section') node.items.forEach(child => add(child, node.label))
+  }
+  // Module-name matches first, then section-only matches.
+  const first = words[0]
+  return out.sort((a, b) => Number(!a.label.toLowerCase().includes(first)) - Number(!b.label.toLowerCase().includes(first)))
 }
 
 /** Initials from a display name, e.g. "Ramesh Kumar" -> "RK" */
@@ -484,9 +488,13 @@ export default function Layout({
 
         {/* Page content */}
         <main style={{ flex: 1, overflowY: 'auto', padding: '20px 24px 32px', minWidth: 0, boxSizing: 'border-box' }}>
+          <ExpiryBanner />
           <Outlet />
         </main>
       </div>
+
+      {/* Shown when the backend blocks an action because of the subscription */}
+      <SubscriptionNotice />
 
       {/* Responsive CSS injected once */}
       <style>{`
@@ -507,6 +515,16 @@ export default function Layout({
    SIDEBAR CONTENT
 ═══════════════════════════════════════════════════════ */
 function SidebarContent({ T, location, navigate, openKey, toggleSection, hasActive, BADGES, onLogout, onClose, navItems = [], user }) {
+  const [query, setQuery] = useState('')
+  const results = useMemo(() => searchNav(navItems, query), [navItems, query])
+  const searching = query.trim().length > 0
+
+  const openResult = (to) => {
+    setQuery('')
+    navigate(to)
+    onClose?.()
+  }
+
   return (
     <>
       {/* Logo strip */}
@@ -553,12 +571,90 @@ function SidebarContent({ T, location, navigate, openKey, toggleSection, hasActi
         background: `linear-gradient(90deg, ${BRAND.orange} 0%, ${BRAND.orange}55 55%, transparent 100%)`,
       }} />
 
+      {/* Module search */}
+      <div style={{ padding: '10px 12px 6px', flexShrink: 0 }}>
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 8,
+          padding: '0 10px', height: 36, borderRadius: 9,
+          border: `1px solid ${searching ? BRAND.orange : T.sidebarBorder}`,
+          background: T.mainBg, transition: 'border-color 0.15s',
+        }}>
+          <Search size={15} style={{ color: searching ? BRAND.orange : T.sidebarText, flexShrink: 0 }} />
+          <input
+            type="text"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && results[0]) openResult(results[0].to)
+              if (e.key === 'Escape') setQuery('')
+            }}
+            placeholder="Search module…"
+            aria-label="Search module"
+            style={{
+              flex: 1, minWidth: 0, border: 'none', outline: 'none', background: 'transparent',
+              fontSize: 13, color: T.sidebarSectionText,
+            }}
+          />
+          {searching && (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              aria-label="Clear search"
+              style={{ padding: 2, border: 'none', background: 'transparent', cursor: 'pointer', color: T.sidebarText, display: 'flex' }}
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Scrollable nav */}
       <nav style={{
         flex: 1, overflowY: 'auto', padding: '6px 0 8px',
         scrollbarWidth: 'thin', scrollbarColor: 'rgba(255,255,255,0.06) transparent',
       }}>
-        {navItems.map(item => {
+        {searching && (
+          results.length === 0 ? (
+            <div style={{ padding: '18px 16px', fontSize: 12.5, color: T.sidebarText, textAlign: 'center' }}>
+              No module matches “{query.trim()}”
+            </div>
+          ) : results.map((r, i) => {
+            const active = location.pathname === r.to || location.pathname.startsWith(r.to + '/')
+            const badge = r.badgeKey ? BADGES[r.badgeKey] : null
+            return (
+              <button
+                key={r.to}
+                type="button"
+                onClick={() => openResult(r.to)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 10, width: 'calc(100% - 16px)',
+                  margin: '1px 8px', padding: '8px 10px', borderRadius: 8, border: 'none',
+                  cursor: 'pointer', textAlign: 'left', transition: 'background 0.13s',
+                  background: active ? T.childActiveBg : (i === 0 ? T.childHoverBg : 'transparent'),
+                }}
+                onMouseEnter={e => { if (!active) e.currentTarget.style.background = T.childHoverBg }}
+                onMouseLeave={e => { if (!active) e.currentTarget.style.background = i === 0 ? T.childHoverBg : 'transparent' }}
+              >
+                <r.icon size={15} style={{ color: active ? T.childActiveText : T.childText, flexShrink: 0 }} />
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: active ? T.childActiveText : T.childText, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {r.label}
+                  </span>
+                  {r.section && (
+                    <span style={{ display: 'block', fontSize: 10.5, color: T.sidebarText, opacity: 0.8 }}>{r.section}</span>
+                  )}
+                </span>
+                {badge ? (
+                  <span style={{ background: BRAND.orange, color: '#fff', fontSize: 9, fontWeight: 800, padding: '1px 5px', borderRadius: 10, minWidth: 18, textAlign: 'center' }}>
+                    {badge > 99 ? '99+' : badge}
+                  </span>
+                ) : null}
+              </button>
+            )
+          })
+        )}
+
+        {!searching && navItems.map(item => {
           if (item.type === 'item') {
             const isActive = location.pathname === item.to
             return (

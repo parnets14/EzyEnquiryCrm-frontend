@@ -67,12 +67,32 @@ export const subscriptionApi = {
   list: () =>
     api.get('/subscriptions').then(r => r.data),
 
-  // Body: { plan, starts_at, expires_at, amount_paid?, payment_ref? }
+  // Plans a company can choose from (active plans, with facilities).
+  plans: () =>
+    api.get('/subscriptions/plans').then(r => r.data),
+
+  // Upgrade / downgrade. Body: { plan, payment_done } — Payment Done is the dummy-QR test step.
   create: (data) =>
     api.post('/subscriptions', data).then(r => r.data),
 
   cancel: (id) =>
     api.patch(`/subscriptions/${id}/cancel`).then(r => r.data),
+
+  // ── Super Admin ─────────────────────────────────────────────
+  adminAll: (params = {}) =>
+    api.get('/subscriptions/admin/all', { params }).then(r => r.data),
+  adminPlans: () =>
+    api.get('/subscriptions/admin/plans').then(r => r.data),
+  adminUpdatePlan: (key, data) =>
+    api.put(`/subscriptions/admin/plans/${key}`, data).then(r => r.data),
+  adminCompany: (companyId) =>
+    api.get(`/subscriptions/admin/company/${companyId}`).then(r => r.data),
+  adminSetPlan: (companyId, data) =>
+    api.patch(`/subscriptions/company/${companyId}`, data).then(r => r.data),
+  adminExtend: (companyId, data) =>
+    api.patch(`/subscriptions/admin/company/${companyId}/extend`, data).then(r => r.data),
+  adminSetStatus: (companyId, status) =>
+    api.patch(`/subscriptions/admin/company/${companyId}/status`, { status }).then(r => r.data),
 }
 
 // ── Reports / Analytics ───────────────────────────────────────

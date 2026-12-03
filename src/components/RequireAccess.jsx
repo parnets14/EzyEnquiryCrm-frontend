@@ -1,28 +1,46 @@
 /**
- * RequireAccess — route-level RBAC guard
- * --------------------------------------
- * Wrap any protected route element with this. If the logged-in user's role
- * cannot access the given module key, they see an "Access Denied" panel
- * instead of the page (and cannot reach it by typing the URL directly).
+ * RequireAccess — route-level guard
+ * ---------------------------------
+ * Wrap any protected route element with this. Two independent checks run:
+ *
+ *   1. Subscription plan: does the company's plan include `module`
+ *      (and the optional `feature`)? If not, the user sees the Upgrade screen,
+ *      even if they type the URL directly. Backend APIs enforce the same rule.
+ *   2. Role permission: can the logged-in user's role open the module?
  *
  * Usage:
  *   <Route path="finance/sales-management"
  *     element={<RequireAccess module={MODULES.SALES}><SalesManagement /></RequireAccess>} />
+ *   <Route path="reports/dashboard-analytics"
+ *     element={<RequireAccess module={MODULES.DASHBOARD_ANALYTICS} feature="reports_advanced">...</RequireAccess>} />
  */
 import { useEffect, useState } from 'react'
 import { ShieldAlert } from 'lucide-react'
+import { Navigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { canAccess, onPermissionsChange } from '../config/permissions'
+import { canAccess, onPermissionsChange, planAllows, isSubscriptionReady } from '../config/permissions'
+import UpgradeRequired from './UpgradeRequired'
 
-export default function RequireAccess({ module, children }) {
+// `planOnly`: only the subscription is checked (used for self-service pages with no role permission).
+export default function RequireAccess({ module, feature, planOnly = false, superAdminOnly = false, children }) {
   const { user } = useAuth()
   const role = user?.role || ''
 
-  // Re-evaluate when live permissions load/change.
+  // Re-evaluate when live permissions / the subscription load or change.
   const [, tick] = useState(0)
   useEffect(() => onPermissionsChange(() => tick(t => t + 1)), [])
 
-  if (canAccess(role, module)) return children
+  // Do not flash content (or a wrong "denied" screen) before the plan has loaded.
+  if (!isSubscriptionReady(role)) {
+    return <div style={{ padding: 48, textAlign: 'center', color: '#64748B', fontSize: 14 }}>Loading your plan…</div>
+  }
+
+  // Platform-only pages: company logins are sent to their dashboard.
+  if (superAdminOnly && role !== 'Super Admin') return <Navigate to="/dashboard" replace />
+
+  if (!planAllows(role, module, feature)) return <UpgradeRequired />
+
+  if (planOnly || canAccess(role, module)) return children
 
   return <AccessDenied role={role} />
 }

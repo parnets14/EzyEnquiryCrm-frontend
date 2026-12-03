@@ -3,7 +3,8 @@ import {
   Plus, Search, X, Eye, Edit2, Trash2, CheckCircle,
   PackageCheck, RefreshCw, Truck, AlertCircle,
 } from 'lucide-react'
-import { grnApi, purchaseOrderApi } from '../api/purchaseInventoryApi'
+import { grnApi, purchaseOrderApi, marketplacePOApi } from '../api/purchaseInventoryApi'
+import { RECEIVABLE, grnLinesFor, defaultReceiveProduct, grnPayloadItems, validateGrnLines, CREATE_PRODUCT } from '../utils/poLogic'
 import usePermissions from '../hooks/usePermissions'
 import { MODULES, ACTIONS } from '../config/permissions'
 
@@ -16,6 +17,8 @@ const STATUS_MAP = {
 
 const fmtDate = d => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'
 const fmtN    = n => Number(n || 0).toLocaleString('en-IN')
+const apiError = (e, fallback) => e?.response?.data?.message || fallback
+const isMarketplace = (po) => po?.po_type === 'Marketplace'
 
 const EMPTY_FORM = {
   grn_date: new Date().toISOString().slice(0, 10),
@@ -62,18 +65,20 @@ export default function GRNManagement({ products = [], suppliers = [], warehouse
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const [grnRes, poRes] = await Promise.allSettled([
+      const [grnRes, poRes, mpRes] = await Promise.allSettled([
         grnApi.list({ limit: 200 }),
         purchaseOrderApi.list({ limit: 200, status: 'Approved,Sent,Partially Received' }),
+        marketplacePOApi.list({ limit: 200, status: RECEIVABLE.join(',') }),
       ])
       if (grnRes.status === 'fulfilled') {
         const d = grnRes.value?.data || grnRes.value
         setGrns(Array.isArray(d) ? d : (Array.isArray(d?.grns) ? d.grns : []))
       }
-      if (poRes.status === 'fulfilled') {
-        const d = poRes.value?.data || poRes.value
-        setPOs(Array.isArray(d) ? d : (Array.isArray(d?.purchase_orders) ? d.purchase_orders : []))
-      }
+      const listOf = (r) => { const d = r.value?.data || r.value; return Array.isArray(d) ? d : (Array.isArray(d?.purchase_orders) ? d.purchase_orders : []) }
+      setPOs([
+        ...(poRes.status === 'fulfilled' ? listOf(poRes) : []),
+        ...(mpRes.status === 'fulfilled' ? listOf(mpRes) : []),
+      ])
     } catch { fire('Failed to load GRNs', 'error') }
     finally { setLoading(false) }
   }, [])
@@ -94,6 +99,13 @@ export default function GRNManagement({ products = [], suppliers = [], warehouse
   const onPOSelect = (poId) => {
     const po = pos.find(p => p._id === poId)
     if (!po) { setForm(f => ({ ...f, po_id: poId, warehouse_id: '', items: [] })); return }
+    if (isMarketplace(po)) {
+      setForm(f => ({
+        ...f, po_id: poId,
+        items: grnLinesFor(po).map(l => ({ ...l, receive_as: defaultReceiveProduct(l, products) })),
+      }))
+      return
+    }
     setForm(f => ({
       ...f,
       po_id:       poId,
@@ -123,7 +135,8 @@ export default function GRNManagement({ products = [], suppliers = [], warehouse
         const updated = { ...it, [field]: val }
         // Auto-calc short qty = ordered - received
         if (field === 'received_qty') {
-          const ordered  = parseFloat(updated.ordered_qty) || 0
+          // Marketplace lines: short = still due - received; internal lines: ordered - received.
+          const ordered  = parseFloat(updated.remaining ?? updated.ordered_qty) || 0
           const received = parseFloat(val) || 0
           updated.short_qty = Math.max(0, ordered - received)
         }
@@ -133,16 +146,35 @@ export default function GRNManagement({ products = [], suppliers = [], warehouse
     })
   }
 
+  const selectedPO = pos.find(p => p._id === form.po_id)
+  const marketplaceForm = isMarketplace(selectedPO) || form.items.some(i => i.po_line_id)
+
   const handleSave = async () => {
     if (!form.po_id) return fire('Select a Purchase Order', 'error')
     if (!form.items.length) return fire('No items to receive', 'error')
+    let body = form
+    if (marketplaceForm) {
+      const problem = validateGrnLines(form.items)
+      if (problem) return fire(problem, 'error')
+      body = { ...form, warehouse_id: form.warehouse_id || null, items: grnPayloadItems(form.items) }
+    }
     setSaving(true)
     try {
-      if (editItem) { await grnApi.update(editItem._id, form); fire('GRN updated') }
-      else          { await grnApi.create(form); fire('GRN created') }
+      if (editItem) { await grnApi.update(editItem._id, body); fire('GRN updated') }
+      else          { await grnApi.create(body); fire('GRN created') }
       setShowModal(false); load()
     } catch (e) { fire(e?.response?.data?.message || 'Save failed', 'error') }
     finally { setSaving(false) }
+  }
+
+  // Edit a marketplace GRN: same lines as a new one, with this GRN's quantities filled in.
+  const editMarketplaceItems = (g) => {
+    const po = pos.find(p => p._id === (g.po_id?._id || g.po_id))
+    const due = new Map((po ? grnLinesFor(po) : []).map(l => [l.po_line_id, l]))
+    return (g.items || []).map(i => {
+      const base = due.get(i.po_line_id) || { po_line_id: i.po_line_id, product_name: i.product_name, product_code: i.product_code, ordered_qty: i.ordered_qty, already_received: 0, remaining: i.ordered_qty, unit: i.unit }
+      return { ...base, received_qty: i.received_qty ?? '', short_qty: i.short_qty ?? '', damaged_qty: i.damaged_qty ?? '', batch_no: i.batch_no || '', lot_no: i.lot_no || '', shade: i.shade || '', caliber: i.caliber || '', grade: i.grade || '', remarks: i.remarks || '', receive_as: String(i.product_id?._id || i.product_id || '') }
+    })
   }
 
   const handleApprove = async () => {
@@ -150,7 +182,7 @@ export default function GRNManagement({ products = [], suppliers = [], warehouse
       await grnApi.approve(approveTarget._id, remarksText)
       fire('GRN approved — stock updated in inventory')
       setApproveTarget(null); setRemarksText(''); load()
-    } catch { fire('Approve failed', 'error') }
+    } catch (e) { fire(apiError(e, 'Approve failed'), 'error') }
   }
 
   const handleDelete = async () => {
@@ -252,7 +284,7 @@ export default function GRNManagement({ products = [], suppliers = [], warehouse
                     <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
                       <button className="btn btn-ghost btn-xs" title="View" onClick={() => setViewItem(g)} style={{ color: '#2563EB' }}><Eye size={13} /></button>
                       {g.status === 'Draft' && (
-                        <button className="btn btn-ghost btn-xs" title="Edit" onClick={() => { setEditItem(g); setForm({ grn_date: g.grn_date?.slice(0,10)||'', po_id: g.po_id?._id||g.po_id||'', supplier_invoice_no: g.supplier_invoice_no||'', supplier_invoice_date: g.supplier_invoice_date?.slice(0,10)||'', warehouse_id: g.warehouse_id?._id||g.warehouse_id||'', vehicle_number: g.vehicle_number||'', driver_name: g.driver_name||'', remarks: g.remarks||'', items: (g.items||[]).map(i=>({...i, product_id: i.product_id?._id||i.product_id||''})) }); setShowModal(true) }} style={{ color: '#059669' }}><Edit2 size={13} /></button>
+                        <button className="btn btn-ghost btn-xs" title="Edit" onClick={() => { setEditItem(g); setForm({ grn_date: g.grn_date?.slice(0,10)||'', po_id: g.po_id?._id||g.po_id||'', supplier_invoice_no: g.supplier_invoice_no||'', supplier_invoice_date: g.supplier_invoice_date?.slice(0,10)||'', warehouse_id: g.warehouse_id?._id||g.warehouse_id||'', vehicle_number: g.vehicle_number||'', driver_name: g.driver_name||'', remarks: g.remarks||'', items: g.po_type === 'Marketplace' ? editMarketplaceItems(g) : (g.items||[]).map(i=>({...i, product_id: i.product_id?._id||i.product_id||''})) }); setShowModal(true) }} style={{ color: '#059669' }}><Edit2 size={13} /></button>
                       )}
                       {mayApprove && g.status === 'Pending' && (
                         <button className="btn btn-ghost btn-xs" title="Approve & Stock In" onClick={() => { setApproveTarget(g); setRemarksText('') }} style={{ color: '#059669' }}><CheckCircle size={13} /></button>
@@ -260,7 +292,7 @@ export default function GRNManagement({ products = [], suppliers = [], warehouse
                       {mayApprove && g.status === 'Draft' && (
                         <button className="btn btn-ghost btn-xs" title="Submit for Approval" onClick={async () => {
                           try { await grnApi.update(g._id, { status: 'Pending' }); fire('Submitted for approval'); load() }
-                          catch { fire('Submit failed', 'error') }
+                          catch (e) { fire(apiError(e, 'Submit failed'), 'error') }
                         }} style={{ color: '#D97706', fontSize: 11, fontWeight: 700 }}>Submit</button>
                       )}
                       {mayDelete && g.status === 'Draft' && (
@@ -293,13 +325,13 @@ export default function GRNManagement({ products = [], suppliers = [], warehouse
                   <label className="form-label">Purchase Order *</label>
                   <select className="form-control" value={form.po_id} onChange={e => onPOSelect(e.target.value)} disabled={!!editItem}>
                     <option value="">-- Select PO --</option>
-                    {pos.map(p => <option key={p._id} value={p._id}>{p.po_number} — {p.supplier_name || '—'}</option>)}
+                    {pos.map(p => <option key={p._id} value={p._id}>{p.po_number} — {isMarketplace(p) ? `${p.seller?.name || p.supplier_name || 'Seller'} (Marketplace · ${p.status})` : (p.supplier_name || '—')}</option>)}
                   </select>
                 </div>
                 <div>
-                  <label className="form-label">Warehouse</label>
+                  <label className="form-label">Warehouse <span style={{ color: '#94A3B8', fontWeight: 400 }}>(optional)</span></label>
                   <select className="form-control" value={form.warehouse_id} onChange={e => setForm(f => ({ ...f, warehouse_id: e.target.value }))}>
-                    <option value="">-- Select Warehouse --</option>
+                    <option value="">No warehouse</option>
                     {warehouses.map(w => <option key={w._id} value={w._id}>{w.name}</option>)}
                   </select>
                 </div>
@@ -330,22 +362,33 @@ export default function GRNManagement({ products = [], suppliers = [], warehouse
                 <>
                   <div style={{ fontWeight: 700, fontSize: 13, color: '#1E2D4A', marginBottom: 8 }}>Received Items</div>
                   <div style={{ background: '#FFF7ED', border: '1px solid #FED7AA', borderRadius: 8, padding: '8px 12px', marginBottom: 10, fontSize: 12, color: '#9A3412' }}>
-                    Enter <b>actual received quantity</b>. Short and damaged quantities are tracked separately.
+                    Enter <b>actual received quantity</b> (this goes into stock). Short and damaged quantities are recorded only.
+                    {marketplaceForm && <> For a marketplace PO, choose which of <b>your</b> products each line is received as. Batch, shade and caliber are required only for products that track them.</>}
                   </div>
                   <div style={{ overflowX: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, minWidth: 900 }}>
                       <thead>
                         <tr style={{ background: '#F8FAFC' }}>
-                          {['Product','Ordered','Received *','Short','Damaged','Unit','Batch','Lot','Shade','Grade','Remarks'].map(h => (
-                            <th key={h} style={{ padding: '7px 8px', textAlign: h === 'Ordered' || h === 'Received *' || h === 'Short' || h === 'Damaged' ? 'right' : 'left', fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</th>
+                          {(marketplaceForm ? ['Product','Receive as *','Ordered','Due','Received *','Short','Damaged','Unit','Batch','Lot','Shade','Caliber','Grade','Remarks'] : ['Product','Ordered','Received *','Short','Damaged','Unit','Batch','Lot','Shade','Caliber','Grade','Remarks']).map(h => (
+                            <th key={h} style={{ padding: '7px 8px', textAlign: ['Ordered', 'Due', 'Received *', 'Short', 'Damaged'].includes(h) ? 'right' : 'left', fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</th>
                           ))}
                         </tr>
                       </thead>
                       <tbody>
                         {form.items.map((line, idx) => (
                           <tr key={idx} style={{ borderBottom: '1px solid #F1F5F9' }}>
-                            <td style={{ padding: '5px 6px', fontWeight: 600, whiteSpace: 'nowrap' }}>{line.product_name || '—'}</td>
+                            <td style={{ padding: '5px 6px', fontWeight: 600, whiteSpace: 'nowrap' }}>{line.product_name || '—'}{line.product_code ? <div style={{ fontSize: 10.5, color: '#94A3B8', fontWeight: 400 }}>{line.product_code}</div> : null}</td>
+                            {marketplaceForm && (
+                              <td style={{ padding: '5px 6px' }}>
+                                <select className="form-control" value={line.receive_as || ''} onChange={e => setLine(idx, 'receive_as', e.target.value)} style={{ width: 170, borderColor: line.receive_as ? undefined : '#F59E0B' }} aria-label="Receive as">
+                                  <option value="">Select your product…</option>
+                                  <option value={CREATE_PRODUCT}>+ Create in my products</option>
+                                  {products.map(p => <option key={p._id || p.id} value={p._id || p.id}>{p.name}{p.code ? ` (${p.code})` : ''}</option>)}
+                                </select>
+                              </td>
+                            )}
                             <td style={{ padding: '5px 6px', textAlign: 'right', fontFamily: 'monospace', color: '#64748B' }}>{fmtN(line.ordered_qty)}</td>
+                            {marketplaceForm && <td style={{ padding: '5px 6px', textAlign: 'right', fontFamily: 'monospace', color: '#1D4ED8', fontWeight: 700 }}>{fmtN(line.remaining)}</td>}
                             <td style={{ padding: '5px 6px' }}><input type="number" min="0" className="form-control" value={line.received_qty} onChange={e => setLine(idx, 'received_qty', e.target.value)} style={{ textAlign: 'right', width: 75, borderColor: '#059669' }} /></td>
                             <td style={{ padding: '5px 6px' }}><input type="number" min="0" className="form-control" value={line.short_qty} onChange={e => setLine(idx, 'short_qty', e.target.value)} style={{ textAlign: 'right', width: 65, background: '#FEF9C3' }} readOnly /></td>
                             <td style={{ padding: '5px 6px' }}><input type="number" min="0" className="form-control" value={line.damaged_qty} onChange={e => setLine(idx, 'damaged_qty', e.target.value)} style={{ textAlign: 'right', width: 65, background: '#FEF2F2' }} /></td>
@@ -353,6 +396,7 @@ export default function GRNManagement({ products = [], suppliers = [], warehouse
                             <td style={{ padding: '5px 6px' }}><input className="form-control" value={line.batch_no} onChange={e => setLine(idx, 'batch_no', e.target.value)} placeholder="Batch" style={{ width: 80 }} /></td>
                             <td style={{ padding: '5px 6px' }}><input className="form-control" value={line.lot_no} onChange={e => setLine(idx, 'lot_no', e.target.value)} placeholder="Lot" style={{ width: 80 }} /></td>
                             <td style={{ padding: '5px 6px' }}><input className="form-control" value={line.shade} onChange={e => setLine(idx, 'shade', e.target.value)} placeholder="Shade" style={{ width: 70 }} /></td>
+                            <td style={{ padding: '5px 6px' }}><input className="form-control" value={line.caliber || ''} onChange={e => setLine(idx, 'caliber', e.target.value)} placeholder="Caliber" style={{ width: 70 }} /></td>
                             <td style={{ padding: '5px 6px' }}>
                               <select className="form-control" value={line.grade} onChange={e => setLine(idx, 'grade', e.target.value)} style={{ width: 90 }}>
                                 <option value="">Grade</option>

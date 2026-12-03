@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react'
+import TaxInvoiceModal from '../components/TaxInvoice'
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
 } from 'recharts'
@@ -45,6 +46,7 @@ export default function SalesManagement({
   addSale, updateSale,
 }) {
   const [search,      setSearch]      = useState('')
+  const [taxInvoiceNo, setTaxInvoiceNo] = useState(null)   // opens the printable Tax Invoice
   const [page,        setPage]        = useState(1)
   const [fromDate,    setFromDate]    = useState(monthStart())
   const [toDate,      setToDate]      = useState(todayStr())
@@ -302,7 +304,7 @@ export default function SalesManagement({
                     <td style={cellSm}>
                       <div>{s.product_name || '—'}</div>
                       {s.invoice_number && (
-                        <div style={{ fontSize:10, fontFamily:'monospace', color:'var(--text-muted)' }}>{s.invoice_number}</div>
+                        <div title="Open Tax Invoice" onClick={() => setTaxInvoiceNo(s.invoice_number)} style={{ fontSize:10, fontFamily:'monospace', color:'var(--primary)', cursor:'pointer', textDecoration:'underline' }}>{s.invoice_number}</div>
                       )}
                     </td>
                     <td style={{ textAlign:'center', fontSize:12 }}>{(s.qty || 0).toLocaleString('en-IN')} {s.unit || ''}</td>

@@ -35,7 +35,10 @@ const FIELDS = [
   { key: 'retail_price',  label: 'Retail Rate' },
   { key: 'gst_percent',   label: 'GST %' },
   { key: 'hsn_code',      label: 'HSN' },
+  // Stock quantity: goes straight into the product's stock (Inventory › Stock).
+  { key: 'opening_stock', label: 'Stock Qty' },
   // ── More columns (hidden until added) — all understood by the bulk importer ──
+  { key: 'warehouse',       label: 'Warehouse',        more: true },
   { key: 'sub_category',    label: 'Sub Category',     more: true },
   { key: 'unit',            label: 'Unit',             more: true },
   { key: 'material',        label: 'Material',         more: true },
@@ -90,7 +93,12 @@ function headerToFieldKey(rawHeader) {
     dealerrate: 'dealer_price', weight: 'weight_per_box', weightperbox: 'weight_per_box',
     minstock: 'min_stock_level', minstocklevel: 'min_stock_level', reorder: 'reorder_level', reorderlevel: 'reorder_level',
     barcode: 'barcode', ean: 'barcode', manufacturer: 'manufacturer', make: 'manufacturer', origin: 'origin', country: 'origin',
-    // columns we intentionally ignore
+    // stock quantity ("Unit" alone stays the unit of measure)
+    stock: 'opening_stock', stockqty: 'opening_stock', qty: 'opening_stock', quantity: 'opening_stock',
+    units: 'opening_stock', openingstock: 'opening_stock', openingqty: 'opening_stock',
+    currentstock: 'opening_stock', closingstock: 'opening_stock', availablestock: 'opening_stock',
+    warehouse: 'warehouse',
+    // columns we intentionally ignore (Location / Godown hold other codes, e.g. "CTL")
     location: '', godown: '', dpsqft: '',
   }
   return table[h] ?? ''
@@ -290,6 +298,8 @@ export default function BulkUploadProducts({ onClose, onDone }) {
               if (!key) return
               let v = r[i]
               if (key === 'pcs_per_box') v = parsePcs(v)
+              // "20 Box" / "1,200 units" -> 20 / 1200
+              if (key === 'opening_stock') { const m = String(v ?? '').replace(/,/g, '').match(/\d+(\.\d+)?/); v = m ? m[0] : '' }
               obj[key] = v == null ? '' : String(v).trim()
             })
             return obj
@@ -297,7 +307,8 @@ export default function BulkUploadProducts({ onClose, onDone }) {
 
         if (!mapped.length) throw new Error('No data rows found below the header.')
         setRows(mapped)
-        setVisibleFieldKeys(matchedFieldKeys.length ? matchedFieldKeys : DEFAULT_KEYS)
+        // Stock Qty is always shown, so a quantity can be typed even if the file has no stock column.
+        setVisibleFieldKeys(matchedFieldKeys.length ? [...new Set([...matchedFieldKeys, 'opening_stock'])] : DEFAULT_KEYS)
       }
     } catch (e) {
       setParseError(e?.response?.data?.message || e.message || 'Failed to read the file.')
@@ -408,19 +419,20 @@ export default function BulkUploadProducts({ onClose, onDone }) {
       const data = res?.data || res || {}
       const importedCount = data.imported ?? 0
       const errorCount = (data.errors || []).length
+      const warnings = data.warnings || []
 
       // If any products were imported, trigger refresh and close.
-      // If there were also some errors, show a brief result first.
-      if (importedCount > 0 && errorCount === 0) {
+      // If there were also some errors or notes, show a brief result first.
+      if (importedCount > 0 && errorCount === 0 && warnings.length === 0) {
         // All good — refresh and close silently.
         await onDone?.()
-      } else if (importedCount > 0 && errorCount > 0) {
-        // Partial — show result screen with errors, then close after user sees it.
-        setResult({ total: data.total ?? payloadRows.length, imported: importedCount, errors: data.errors || [] })
-        await onDone?.()   // refresh list in background; modal stays open showing errors
+      } else if (importedCount > 0) {
+        // Partial or with notes — show the result screen, refresh the list in the background.
+        setResult({ total: data.total ?? payloadRows.length, imported: importedCount, errors: data.errors || [], warnings })
+        await onDone?.()
       } else {
         // Nothing imported (all errors)
-        setResult({ total: data.total ?? payloadRows.length, imported: 0, errors: data.errors || [] })
+        setResult({ total: data.total ?? payloadRows.length, imported: 0, errors: data.errors || [], warnings })
       }
     } catch (e) {
       setParseError(e?.response?.data?.message || 'Bulk upload failed. Please try again.')
@@ -580,6 +592,23 @@ export default function BulkUploadProducts({ onClose, onDone }) {
                       <tbody>
                         {result.errors.map((e, i) => (
                           <tr key={i}><td>{e.row}</td><td>{e.field}</td><td>{e.message}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+              {result.warnings?.length > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <div style={{ fontSize: 13, color: '#475569', fontWeight: 600, marginBottom: 6 }}>
+                    {result.warnings.length} note(s) — these products were imported
+                  </div>
+                  <div style={{ maxHeight: 160, overflow: 'auto', border: '1px solid var(--border,#e5e7eb)', borderRadius: 8 }}>
+                    <table className="table" style={{ fontSize: 12 }}>
+                      <thead><tr><th>Row</th><th>Field</th><th>Note</th></tr></thead>
+                      <tbody>
+                        {result.warnings.map((w, i) => (
+                          <tr key={i}><td>{w.row}</td><td>{w.field}</td><td>{w.message}</td></tr>
                         ))}
                       </tbody>
                     </table>

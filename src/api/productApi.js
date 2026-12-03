@@ -142,10 +142,12 @@ export const productApi = {
   // payload: { shared_with_all: boolean, allowed_company_codes: string[] }
   // Sent as multipart/form-data so the existing product-update pipeline
   // (multer + normaliseBody) parses it the same way as create/update.
-  updateAccess: (id, { shared_with_all, allowed_company_codes }) => {
+  // company_columns (optional): { COMPANYCODE: ['code','brand','price',...] } — details each company may see.
+  updateAccess: (id, { shared_with_all, allowed_company_codes, company_columns }) => {
     const fd = new FormData()
     fd.append('shared_with_all', shared_with_all ? 'true' : 'false')
     fd.append('allowed_company_codes', JSON.stringify(allowed_company_codes || []))
+    if (company_columns !== undefined) fd.append('company_columns', JSON.stringify(company_columns || {}))
     return api.put(`/products/${id}`, fd, {
       headers: { 'Content-Type': 'multipart/form-data' },
     }).then(r => r.data)

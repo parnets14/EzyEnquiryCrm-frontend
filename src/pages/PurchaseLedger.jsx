@@ -6,10 +6,10 @@
  * - Payments made to a supplier are recorded here, and the ledger shows
  *   total purchase, total paid and outstanding balance with full history.
  *
- * Data is stored in the browser (localStorage), scoped to the logged-in user,
- * same as the Stone Calculator sheets.
+ * Purchases (the saved Purchase Sheets) and payments are stored on the server and shared with the
+ * mobile app, so a payment recorded on either shows on the other.
  */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   BookOpen, Search, ArrowLeft, Plus, Trash2, Download, Phone, MapPin,
@@ -17,6 +17,8 @@ import {
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { stoneApi } from '../api/stoneApi'
+import { purchaseLedgerApi } from '../api/purchaseLedgerApi'
+import StoneImportBanner from '../components/StoneImportBanner'
 import PurchaseDetails from '../components/PurchaseDetails'
 import { calcPurchase } from '../config/purchaseCalc'
 import { fmtArea, AREA_SYMBOL } from '../config/stoneUnits'
@@ -51,24 +53,6 @@ const keyOf = (name) => (name || '').trim().toLowerCase()
 
 const PAYMENT_MODES = ['Cash', 'UPI', 'Bank Transfer', 'Cheque', 'Card', 'Other']
 
-// ── Payments storage ─────────────────────────────────────────────────────────
-// Shape: { id, supplier, date, amount, mode, reference, sheetId, note, createdAt }
-const PAY_KEY = 'ezy-purchase-ledger-payments'
-function currentUserId() {
-  try {
-    const u = JSON.parse(localStorage.getItem('user') || '{}')
-    return u?.id || u?._id || u?.email || 'guest'
-  } catch { return 'guest' }
-}
-function readPayments() {
-  try { return (JSON.parse(localStorage.getItem(PAY_KEY) || '{}')[currentUserId()]) || [] } catch { return [] }
-}
-function writePayments(list) {
-  let map
-  try { map = JSON.parse(localStorage.getItem(PAY_KEY) || '{}') } catch { map = {} }
-  map[currentUserId()] = list
-  localStorage.setItem(PAY_KEY, JSON.stringify(map))
-}
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 
 // Saved supplier contact details (written by Stone Calculator)
@@ -87,8 +71,15 @@ const materialName = (s) => (s.product === 'custom' && s.custom_type) ? s.custom
 // ════════════════════════════════════════════════════════════════════════════
 export default function PurchaseLedger() {
   const navigate = useNavigate()
-  const [payments, setPayments] = useState(() => readPayments())
-  const [sheets] = useState(() => stoneApi.list().filter(s => s.sheetType === 'purchase'))
+  const [payments, setPayments] = useState([])
+  const [allSheets, setAllSheets] = useState(() => stoneApi.list())
+  const [loadError, setLoadError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const sheets = useMemo(() => allSheets.filter(s => s.sheetType === 'purchase'), [allSheets])
+  const reload = () => Promise.all([stoneApi.load(true), purchaseLedgerApi.list()])
+    .then(([, pay]) => { setAllSheets(stoneApi.list()); setPayments(pay); setLoadError('') })
+    .catch(e => setLoadError(e.message))
+  useEffect(() => { reload() }, [])
   const [selected, setSelected] = useState(null)   // supplier key
   const [search, setSearch] = useState('')
   const [payFor, setPayFor] = useState(null)       // supplier object for modal
@@ -131,14 +122,16 @@ export default function PurchaseLedger() {
     return !q || s.name.toLowerCase().includes(q) || s.phone.includes(q) || s.city.toLowerCase().includes(q)
   })
 
-  const addPayment = (p) => {
-    const next = [...payments, { ...p, id: uid(), createdAt: new Date().toISOString() }]
-    writePayments(next); setPayments(next); setPayFor(null)
+  const addPayment = async (p) => {
+    if (saving) return
+    setSaving(true)
+    try { await purchaseLedgerApi.create(p); setPayFor(null); await reload() }
+    catch (e) { window.alert(e.message) }
+    finally { setSaving(false) }
   }
-  const deletePayment = (id) => {
+  const deletePayment = async (id) => {
     if (!window.confirm('Delete this payment entry?')) return
-    const next = payments.filter(p => p.id !== id)
-    writePayments(next); setPayments(next)
+    try { await purchaseLedgerApi.remove(id); await reload() } catch (e) { window.alert(e.message) }
   }
 
   const current = selected ? suppliers.find(s => s.key === selected) : null
@@ -149,6 +142,8 @@ export default function PurchaseLedger() {
         ? <SupplierLedger sup={current} onBack={() => setSelected(null)} onAddPayment={() => setPayFor(current)} onDeletePayment={deletePayment} />
         : (
           <>
+            <StoneImportBanner onImported={reload} />
+            {loadError && <div className="alert alert-danger" style={{ marginBottom: 12 }}>{loadError} <button className="btn btn-secondary btn-xs" onClick={reload}>Retry</button></div>}
             {/* Header */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -540,11 +535,13 @@ function PaymentModal({ sup, onCancel, onSave }) {
   const [note, setNote]           = useState('')
   const [err, setErr]             = useState('')
 
+  // made once per form: a double click or a retry cannot record the payment twice
+  const [clientId] = useState(() => uid())
   const save = () => {
     const amt = parseFloat(amount)
     if (!amt || amt <= 0) return setErr('Please enter a valid amount')
     if (!date) return setErr('Please choose a date')
-    onSave({ supplier: sup.name, date, amount: +amt.toFixed(2), mode, reference: reference.trim(), sheetId, note: note.trim() })
+    onSave({ supplier: sup.name, date, amount: +amt.toFixed(2), mode, reference: reference.trim(), sheetId, note: note.trim(), clientId })
   }
 
   return (

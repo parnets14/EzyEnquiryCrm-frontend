@@ -1,3 +1,4 @@
+import TaxInvoiceModal from '../components/TaxInvoice'
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react'
 import {
   Search, Eye, Truck, Package, CheckCircle, ClipboardList,
@@ -314,6 +315,7 @@ export default function OrderManagement({
   const [successMsg,   setSuccessMsg]  = useState('')
   const [errorMsg,     setErrorMsg]    = useState('')
   const [busyId,       setBusyId]      = useState(null)
+  const [taxInvoiceNo, setTaxInvoiceNo] = useState(null)   // opens the printable Tax Invoice
   const [deleteConfirm,setDeleteConfirm]=useState(null)
 
   const [form,       setForm]      = useState(EMPTY_FORM)
@@ -792,7 +794,7 @@ export default function OrderManagement({
                 })
                 return (
                 <tr key={ordId(o)}>
-                  <td style={{color:'var(--primary)',fontWeight:700,whiteSpace:'nowrap'}}>{ordCode(o)}</td>
+                  <td style={{color:'var(--primary)',fontWeight:700,whiteSpace:'nowrap'}}>{ordCode(o)}{o.po_number && <div title="Created from this buyer's purchase order" style={{fontSize:10.5,fontWeight:600,color:'#1D4ED8'}}>PO {o.po_number}</div>}</td>
                   <td>
                     <div className="user-name">{ordCustomer(o)}</div>
                     <div className="user-role">{o.customer_mobile||''}</div>
@@ -834,7 +836,7 @@ export default function OrderManagement({
                   </td>
                   <td style={{fontSize:11}}>
                     {o.invoice_number
-                      ? <span style={{fontFamily:'monospace',fontWeight:700,color:'var(--primary)',fontSize:12}}>{o.invoice_number}</span>
+                      ? <span title="Open Tax Invoice" onClick={()=>setTaxInvoiceNo(o.invoice_number)} style={{fontFamily:'monospace',fontWeight:700,color:'var(--primary)',fontSize:12,cursor:'pointer',textDecoration:'underline'}}>{o.invoice_number}</span>
                       : <span style={{color:'var(--text-muted)'}}>—</span>}
                   </td>
                   <td style={{fontSize:11}}>
@@ -1128,7 +1130,7 @@ export default function OrderManagement({
           <div className="modal" style={{maxWidth:640}} onClick={e=>e.stopPropagation()}>
             <div className="modal-header">
               <div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}>
-                <span className="modal-title">{ordCode(selected)}</span>
+                <span className="modal-title">{ordCode(selected)}{selected?.po_number ? ` · from PO ${selected.po_number}` : ''}</span>
                 {/* Inline status update in modal header */}
                 {['Delivered','Cancelled'].includes(selected.status) ? (
                   <span className={`badge ${STATUS_COLOR[toDisplay(selected.status)]||'badge-gray'}`}>
@@ -1310,7 +1312,7 @@ export default function OrderManagement({
                   {/* Invoice + Dispatch info */}
                   {selected.invoice_number&&(
                     <div style={{marginBottom:10,padding:'8px 12px',background:'#eff6ff',borderRadius:8,border:'1px solid #bfdbfe',display:'flex',justifyContent:'space-between'}}>
-                      <div><div style={{fontSize:10,fontWeight:700,color:'#1d4ed8',textTransform:'uppercase'}}>Invoice</div><div style={{fontFamily:'monospace',fontWeight:700,fontSize:14}}>{selected.invoice_number}</div></div>
+                      <div><div style={{fontSize:10,fontWeight:700,color:'#1d4ed8',textTransform:'uppercase'}}>Invoice</div><div title="Open Tax Invoice" onClick={()=>setTaxInvoiceNo(selected.invoice_number)} style={{fontFamily:'monospace',fontWeight:700,fontSize:14,cursor:'pointer',textDecoration:'underline'}}>{selected.invoice_number}</div></div>
                       {selected.invoice_date&&<div style={{fontSize:12,color:'var(--text-muted)'}}>{fmtDate(selected.invoice_date)}</div>}
                     </div>
                   )}
@@ -1407,7 +1409,7 @@ export default function OrderManagement({
       )}
 
       {/* ══ DISPATCH FORM MODAL ══ */}
-      {dispatchForm&&(
+      {taxInvoiceNo&&<TaxInvoiceModal invoiceId={taxInvoiceNo} onClose={()=>setTaxInvoiceNo(null)}/>}{dispatchForm&&(
         <div className="modal-overlay" onClick={()=>setDispatchForm(null)}>
           <div className="modal" style={{maxWidth:580}} onClick={e=>e.stopPropagation()}>
             <div className="modal-header">
